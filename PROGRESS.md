@@ -22,10 +22,10 @@
 ## Stage 2: Safety interception
 - [x] 2.1 `safety.js`: `detectHazard(text) -> boolean`
 - [x] 2.2 Fixed Telugu warning, priority `critical`, skip intake for that turn
-- [ ] 2.3 STOP to confirm Telugu warning reads naturally
+- [x] 2.3 STOP to confirm Telugu warning reads naturally
 
 - [x] AI check: tests pass (command and result: `npm --prefix server test` -> 6 files, 24 tests passed)
-- [ ] My check: typed "wire spark avutundi" and saw the warning first
+- [x] My check: typed "wire spark avutundi" and saw the warning first
 
 ## Stage 3: Landmarks
 - [ ] 3.1 STOP for 10 to 15 real local landmarks and aliases
