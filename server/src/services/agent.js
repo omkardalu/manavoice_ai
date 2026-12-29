@@ -297,7 +297,7 @@ export function buildTriagePrompt({
       : 'Reply in Tenglish (Telugu written in English letters).',
     'Write ONE short reply (1-3 sentences). Do not use bullet points.',
     'First acknowledge what the caller just said in one short sentence.',
-    `Include this approved safety advice exactly, word for word: "${safetyAdvice}". Do not add any other safety advice.`,
+    'Do NOT write any safety warning, safety advice, stay-away instruction or helpline number. The system handles all safety text.',
     'Never ask for pin codes or feeder IDs. Never invent an ETA or status update, and never invent a department or helpline number.',
     'Say "report logged for the team" — never say a department was contacted.',
     'If the caller asks a question, answer it from the stored memory data first (never invent an ETA), then continue.',

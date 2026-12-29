@@ -119,8 +119,9 @@
 - [x] 12.6 Honesty: replies say "report logged for the X team", never claim a department was contacted; life-danger helplines come first
 - [x] 12.7 Tests: burst pipe + flood + live wire, tree on wires, power cut only, blocked drain only, gas leak, danger first mentioned on turn 3, vague opening; all old and new tests run
 - [x] 12.8 Context-aware conversation and memory: per-complaint memory (situation, location, incident ID, asked questions, warnings, caller-words summary) saved every turn and sent to Gemini; Gemini picks the next still-unknown fact from a priority list and words the question naturally; corrections update memory and tickets; caller questions answered from stored data (no invented ETA); different problem/place starts a new complaint; session reload restores caller conversation and "New call" starts a fresh session
+- [x] 12.9 Safety warning repeats fixed: prompt tells Gemini not to write warnings/advice/helplines; routing prepends the fixed warning only when `warningGiven` is false then sets it true; Gemini warning sentences are stripped in code; "ఎవరికైనా గాయం అయ్యిందా?" removed from SAFETY_WARNING_TE and Tenglish; "ఎవరికీ గాయం కాలేదు" sets injured = no and is not danger; new call resets the flag
 
-- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 21 files, 121 tests passed; `npm --prefix client run build` -> succeeded; pre-stage-12 tag created and pushed)
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 22 files, 123 tests passed; `npm --prefix client run build` -> succeeded; pre-stage-12 tag created and pushed)
 - [ ] My check: pending (awaiting review of safety text and test results)
 
 ## Stage 13: Extensions

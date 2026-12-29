@@ -42,7 +42,7 @@ import {
   mergedReply,
   needsReviewCreatedReply,
 } from '../services/replies.js';
-import { detectHazard, SAFETY_WARNING_TE } from '../services/safety.js';
+import { SAFETY_WARNING_TENGLISH, detectHazard, SAFETY_WARNING_TE } from '../services/safety.js';
 import {
   addWarning,
   buildMemory,
@@ -50,18 +50,20 @@ import {
   memoryPromptText,
 } from '../services/memory.js';
 import {
+  FACT_TO_SITUATION_FIELD,
   MAX_NON_DANGER_QUESTIONS,
   SITUATION_FIELD_PRIORITY,
   SITUATION_FIELD_QUESTIONS,
   TRIAGE_FACTS,
-  URGENT_DANGER_WARNING,
   detectDanger,
   factsToAnswerList,
   getSafetyAdvice,
   isDangerType,
+  isNegativeInjury,
   isValidFact,
   nextUnknownFact,
   situationFactId,
+  stripWarningSentences,
 } from '../services/triage.js';
 
 const CONFIRM_YES = new Set([
@@ -260,6 +262,8 @@ export async function processTextTurn({
     session.situation = emptySituation();
     session.memory = emptyMemory();
     session.safetyWarned = false;
+    session.warningGiven = false;
+    session.warningText = null;
     session.incidentId = null;
   }
 
@@ -269,6 +273,8 @@ export async function processTextTurn({
     clearDraft(session);
     session.situation = emptySituation();
     session.safetyWarned = false;
+    session.warningGiven = false;
+    session.warningText = null;
     session.memory = { ...emptyMemory(), incidentId: keepIncidentId };
   }
 
@@ -341,8 +347,31 @@ export async function processTextTurn({
     return candidates.slice(0, limit);
   }
 
+  // Injury fact: "evariki gayam kaledu" sets injured = no and is not danger.
+  if (isNegativeInjury(text)) {
+    session.situation = mergeSituation(session.situation || emptySituation(), {
+      injured: 'no',
+    });
+  }
+
   const hazardNow = detectHazard(text) || detectDanger(text);
+  const dangerAlreadyEstablished = Boolean(
+    isLifeDanger(session.situation || {}) && (session.triage?.danger || session.safetyWarned)
+  );
+  const newDanger = hazardNow && !dangerAlreadyEstablished;
   const firstHazard = hazardNow && !session.safetyWarned;
+
+  if (newDanger) {
+    // A new danger gives the warning again and raises priority.
+    session.memory = {
+      ...emptyMemory(),
+      ...(session.memory || {}),
+      warningsGiven: addWarning(session.memory, 'urgent_danger'),
+    };
+    session.warningGiven = true;
+    session.warningText =
+      lang === 'te' ? SAFETY_WARNING_TE : SAFETY_WARNING_TENGLISH;
+  }
 
   if (hazardNow) {
     session.safetyWarned = true;
@@ -378,15 +407,25 @@ export async function processTextTurn({
     }));
 
   async function replyWith(reply, { incidentId = null, safety = false } = {}) {
+    let finalReply = reply;
+    if (session.warningGiven && session.warningText) {
+      const hasWarning = reply.includes(session.warningText);
+      finalReply = hasWarning
+        ? reply
+        : reply
+          ? `${session.warningText} ${reply}`
+          : session.warningText;
+      session.warningGiven = false;
+    }
     session.messages.push({ role: 'user', text });
-    session.messages.push({ role: 'assistant', text: reply });
+    session.messages.push({ role: 'assistant', text: finalReply });
     if (incidentId) {
       session.incidentId = incidentId;
     }
     syncMemory(text);
     await session.save();
     return {
-      reply,
+      reply: finalReply,
       incidentId: incidentId ? String(incidentId) : null,
       safety,
     };
@@ -405,12 +444,13 @@ export async function processTextTurn({
       session.triage = { ...emptyTriage(), danger: true };
     } else {
       session.triage = { ...emptyTriage(), danger: true, stage: 'collecting' };
-      recordWarning('urgent_danger');
+      session.warningGiven = true;
+      session.warningText = SAFETY_WARNING_TE;
       const question =
         lang === 'te'
           ? 'ఇది ఎక్కడ జరిగింది? దగ్గరలో ఉన్న ల్యాండ్‌మార్క్ చెప్పండి.'
           : 'Idi ekkada jarigindi? Daggara unna landmark cheppandi.';
-      return replyWith(`${SAFETY_WARNING_TE} ${question}`, {
+      return replyWith(question, {
         incidentId: session.incidentId ? session.incidentId.toString() : null,
         safety: true,
       });
@@ -469,15 +509,20 @@ export async function processTextTurn({
   }
 
   async function triageReply(context) {
-    const dangerNow =
-      hazardNow ||
-      isLifeDanger(session.situation || {}) ||
-      Boolean(session.triage?.danger);
-    const advice = hazardNow
-      ? URGENT_DANGER_WARNING[lang] || URGENT_DANGER_WARNING.tenglish
-      : getSafetyAdvice(context.type, lang);
-
-    recordWarning(hazardNow ? 'urgent_danger' : context.type || 'general');
+    const adviceKey =
+      newDanger || isDangerType(context.type)
+        ? 'urgent_danger'
+        : context.type || 'general';
+    const alreadyGiven = (session.memory?.warningsGiven || []).includes(adviceKey);
+    if (!session.warningGiven && !alreadyGiven) {
+      session.warningGiven = true;
+      session.warningText = newDanger
+        ? lang === 'te'
+          ? SAFETY_WARNING_TE
+          : SAFETY_WARNING_TENGLISH
+        : getSafetyAdvice(context.type, lang);
+    }
+    recordWarning(adviceKey);
 
     let geminiText = '';
     let nextFact = null;
@@ -488,7 +533,7 @@ export async function processTextTurn({
         history: history(),
         text,
         memoryText,
-        context: { ...context, lang, safetyAdvice: advice },
+        context: { ...context, lang },
       });
       geminiText =
         typeof generated === 'string' ? generated : generated?.reply || '';
@@ -544,13 +589,8 @@ export async function processTextTurn({
       }
     }
 
-    const clean = (geminiText || '').trim();
-    let reply = clean || advice;
-    if (dangerNow) {
-      reply = reply.startsWith(advice) ? reply : `${advice} ${reply}`;
-    } else if (!reply.includes(advice)) {
-      reply = `${advice} ${reply}`;
-    }
+    const clean = stripWarningSentences(geminiText || '');
+    const reply = clean || (context.fallbackQuestion || '').trim() || '';
     return { reply, nextFact };
   }
 

@@ -4,7 +4,7 @@ import { detectHazard, SAFETY_WARNING_TE } from '../src/services/safety.js';
 describe('safety service', () => {
   it('exports the exact fixed Telugu safety warning', () => {
     expect(SAFETY_WARNING_TE).toBe(
-      'ప్రమాదం! ఆ వైర్, స్తంభం, నీటికి దూరంగా ఉండండి. షాక్ తగిలిన వారిని ముట్టుకోకండి. వెంటనే 112కి కాల్ చేయండి. ఎవరికైనా గాయం అయ్యిందా?'
+      'ప్రమాదం! ఆ వైర్, స్తంభం, నీటికి దూరంగా ఉండండి. షాక్ తగిలిన వారిని ముట్టుకోకండి. వెంటనే 112కి కాల్ చేయండి.'
     );
   });
 

@@ -405,7 +405,6 @@ describe('Stage 12: situation-aware triage and department dispatch', () => {
       callerId: 's12-drain',
       text: 'avunu',
     });
-
     expect(confirm.body.incidentId).toBeTruthy();
     const { tickets, byKey } = await loadTickets(confirm.body.incidentId);
     expect(tickets).toHaveLength(1);

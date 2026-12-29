@@ -1,5 +1,8 @@
 export const SAFETY_WARNING_TE =
-  'ప్రమాదం! ఆ వైర్, స్తంభం, నీటికి దూరంగా ఉండండి. షాక్ తగిలిన వారిని ముట్టుకోకండి. వెంటనే 112కి కాల్ చేయండి. ఎవరికైనా గాయం అయ్యిందా?';
+  'ప్రమాదం! ఆ వైర్, స్తంభం, నీటికి దూరంగా ఉండండి. షాక్ తగిలిన వారిని ముట్టుకోకండి. వెంటనే 112కి కాల్ చేయండి.';
+
+export const SAFETY_WARNING_TENGLISH =
+  'Pramadam! Aa wire, sthambham, neetiki dooranga undandi. Shock tagilina vaarini muttukokandi. Venthane 112 ki call cheyandi.';
 
 const ENGLISH_DIRECT_PATTERNS = [
   /\bspark(?:s|ing)?\b/i,

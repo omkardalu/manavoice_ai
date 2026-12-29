@@ -97,6 +97,23 @@ export function situationFactId(field) {
   return `situation_${field}`;
 }
 
+// Maps legacy triage fact ids to the structured situation field they answer.
+export const FACT_TO_SITUATION_FIELD = {
+  anyone_hurt: 'injured',
+  water_touching_wire: 'electricityNearWater',
+  wires_down_sparking: 'sparking',
+  road_blocked: 'roadDamage',
+  anyone_trapped: 'trapped',
+  sparks_or_smell: 'sparking',
+  near_pole_or_wire: 'electricityNearWater',
+  water_entering_homes: 'flooding',
+  near_electricity: 'electricityNearWater',
+  near_wires: 'electricityNearWater',
+  near_electrical: 'electricityNearWater',
+  near_water: 'canalBreach',
+  road_blocked_by_animal: 'roadDamage',
+};
+
 export const DANGER_TYPES = new Set(['live_wire_water', 'fallen_pole']);
 
 export const TRIAGE_FACTS = {
@@ -488,6 +505,40 @@ export const URGENT_DANGER_WARNING = {
     'Pramadam! Aa wire, sthambham, neetiki dooranga undandi. Shock tagilina vaarini muttukokandi. Venthane 112 ki call cheyandi.',
 };
 
+// Sentences Gemini must never write: warnings, advice and helpline numbers.
+export const WARNING_PATTERNS = [
+  /ప్రమాదం/,
+  /దూరంగా ఉండండి/,
+  /ముట్టుకోకండి/,
+  /ప్రాణాపాయం/,
+  /కాల్ చేయండి/,
+  /112/,
+  /108/,
+  /101/,
+  /1906/,
+  /\bpramadam\b/i,
+  /\bdooranga\b/i,
+  /\bmuttukokandi\b/i,
+  /\bkandi\b/i,
+  /\bcall\s+cheyandi\b/i,
+  /\bstay\s+(far\s+)?away\b/i,
+  /\bdon'?t\s+(touch|walk|go)\b/i,
+  /\bdo not (touch|walk|go)\b/i,
+  /\bhe[lp]pline\b/i,
+  /\b(warning|danger|dangerous)\b/i,
+  /\bemergency\b/i,
+];
+
+export function stripWarningSentences(text) {
+  const raw = typeof text === 'string' ? text.trim() : '';
+  if (!raw) return '';
+  const sentences = raw.match(/[^.!?।]+[.!?।]?/g) || [];
+  const kept = sentences
+    .map((s) => s.trim())
+    .filter((s) => s && !WARNING_PATTERNS.some((pattern) => pattern.test(s)));
+  return kept.join(' ').trim();
+}
+
 const DANGER_PATTERNS = [
   /\bspark(?:s|ing)?\b/i,
   /\blive\s*wire\b/i,
@@ -516,12 +567,45 @@ const DANGER_PATTERNS = [
   /\bwater\b.*\bcurrent\b/i,
 ];
 
-export function detectDanger(text) {
+const NEGATIVE_INJURY_PATTERNS = [
+  /ఎవరికీ\s*గాయం\s*(?:లేదు|కాలేదు|అవ్వలేదు)/,
+  /ఎవరికైనా\s*గాయం\s*(?:లేదు|కాలేదు)/,
+  /గాయం\s*(?:లేదు|కాలేదు|అవ్వలేదు)/,
+  /\bgayam\s*(?:ledu|kaaledu|kaledu|avvaledu)\b/i,
+  /\bno\s*(?:one\s*)?(?:is\s*)?(?:hurt|injured)\b/i,
+  /\bnobody\s*(?:is\s*)?(?:hurt|injured)\b/i,
+  /\bnot\s*(?:hurt|injured)\b/i,
+  /\b(?:ledu|kaadu|kadu)\s*(?:evariki|gayam)\b/i,
+];
+
+const POSITIVE_INJURY_PATTERNS = [
+  /గాయం\s*(?:అయ్యింది|ఉంది|జరిగింది)/,
+  /\bgayam\s*(?:ayyindi|undi|ayindi)\b/i,
+  /\b(?:someone|somebody|one\s+person)\s*(?:is\s*)?(?:hurt|injured)\b/i,
+  /\b(?:yeah|yes|avunu)\s*,?\s*(?:gayam|hurt|injured)\b/i,
+];
+
+export function isNegativeInjury(text) {
   return (
     typeof text === 'string' &&
-    text.trim().length > 0 &&
-    DANGER_PATTERNS.some((pattern) => pattern.test(text))
+    NEGATIVE_INJURY_PATTERNS.some((pattern) => pattern.test(text))
   );
+}
+
+export function isPositiveInjury(text) {
+  return (
+    typeof text === 'string' &&
+    !isNegativeInjury(text) &&
+    POSITIVE_INJURY_PATTERNS.some((pattern) => pattern.test(text))
+  );
+}
+
+export function detectDanger(text) {
+  if (typeof text !== 'string' || !text.trim()) return false;
+  // "Evariki gayam kaledu" (nobody is hurt) is not a danger signal.
+  if (isNegativeInjury(text)) return false;
+  if (isPositiveInjury(text)) return true;
+  return DANGER_PATTERNS.some((pattern) => pattern.test(text));
 }
 
 export function isDangerType(type) {

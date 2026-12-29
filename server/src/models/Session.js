@@ -72,6 +72,14 @@ const sessionSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    warningGiven: {
+      type: Boolean,
+      default: false,
+    },
+    warningText: {
+      type: String,
+      default: null,
+    },
     language: {
       type: String,
       enum: ['te', 'tenglish'],
