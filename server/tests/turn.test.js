@@ -5,6 +5,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import { createApp } from '../src/app.js';
 import { Incident } from '../src/models/Incident.js';
 import { Session } from '../src/models/Session.js';
+import { SAFETY_WARNING_TE } from '../src/services/safety.js';
 
 let mongoServer;
 
@@ -166,5 +167,128 @@ describe('POST /api/turn', () => {
 
     const session = await Session.findOne({ callerId: 'caller-2' });
     expect(session.messages).toHaveLength(4);
+  });
+
+  it('intercepts the first hazard before the LLM and works even if the LLM is down', async () => {
+    const mockGenerateContent = vi
+      .fn()
+      .mockRejectedValue(new Error('LLM unavailable'));
+
+    const app = createApp({
+      llmClient: { generateContent: mockGenerateContent },
+    });
+
+    const res = await request(app).post('/api/turn').send({
+      callerId: 'caller-hazard-1',
+      text: 'wire spark avutundi',
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      reply: SAFETY_WARNING_TE,
+      incidentId: null,
+      safety: true,
+    });
+    expect(mockGenerateContent).not.toHaveBeenCalled();
+
+    const session = await Session.findOne({ callerId: 'caller-hazard-1' });
+    expect(session.safetyWarned).toBe(true);
+    expect(session.messages).toHaveLength(2);
+  });
+
+  it('marks later incident critical after a safety warning and skips repeating warning', async () => {
+    const mockGenerateContent = vi
+      .fn()
+      .mockResolvedValueOnce({
+        functionCalls: [
+          {
+            name: 'createIncident',
+            args: { type: 'live_wire_water', landmarkText: 'Duvvada' },
+          },
+        ],
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [
+                {
+                  functionCall: {
+                    name: 'createIncident',
+                    args: { type: 'live_wire_water', landmarkText: 'Duvvada' },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        functionCalls: [],
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [{ text: 'Duvvada report register chesamu.' }],
+            },
+          },
+        ],
+      });
+
+    const app = createApp({
+      llmClient: { generateContent: mockGenerateContent },
+    });
+
+    const first = await request(app).post('/api/turn').send({
+      callerId: 'caller-hazard-2',
+      text: 'wire spark avutundi',
+    });
+    expect(first.body.safety).toBe(true);
+    expect(first.body.reply).toBe(SAFETY_WARNING_TE);
+
+    const second = await request(app).post('/api/turn').send({
+      callerId: 'caller-hazard-2',
+      text: 'Duvvada lo wire spark avutundi, evariki gayam kaledu',
+    });
+    expect(second.status).toBe(200);
+    expect(second.body.safety).toBe(false);
+    expect(second.body.incidentId).toBeTruthy();
+
+    const incident = await Incident.findById(second.body.incidentId);
+    expect(incident.priority).toBe('critical');
+  });
+
+  it('upgrades an existing session incident to critical on first hazard', async () => {
+    const existing = await Incident.create({
+      type: 'power_outage',
+      landmarkText: 'Gajuwaka',
+      reporters: ['caller-hazard-3'],
+      priority: 'normal',
+    });
+    await Session.create({
+      callerId: 'caller-hazard-3',
+      incidentId: existing._id,
+      messages: [],
+    });
+
+    const mockGenerateContent = vi
+      .fn()
+      .mockRejectedValue(new Error('LLM down'));
+
+    const app = createApp({
+      llmClient: { generateContent: mockGenerateContent },
+    });
+
+    const res = await request(app).post('/api/turn').send({
+      callerId: 'caller-hazard-3',
+      text: 'pole fell into water',
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.safety).toBe(true);
+    expect(res.body.reply).toBe(SAFETY_WARNING_TE);
+    expect(res.body.incidentId).toBe(existing._id.toString());
+
+    const updated = await Incident.findById(existing._id);
+    expect(updated.priority).toBe('critical');
   });
 });
