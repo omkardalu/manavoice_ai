@@ -37,6 +37,36 @@ const sessionSchema = new mongoose.Schema(
         ref: 'Landmark',
         default: null,
       },
+      landmarkText: {
+        type: String,
+        default: '',
+      },
+      lat: {
+        type: Number,
+        default: null,
+      },
+      lng: {
+        type: Number,
+        default: null,
+      },
+      source: {
+        type: String,
+        enum: ['seeded', 'geocoded', null],
+        default: null,
+      },
+      awaiting: {
+        type: String,
+        enum: ['confirm', 'nearby', null],
+        default: null,
+      },
+      nearbyAsked: {
+        type: Boolean,
+        default: false,
+      },
+      originalText: {
+        type: String,
+        default: '',
+      },
     },
     safetyWarned: {
       type: Boolean,

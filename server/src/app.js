@@ -3,6 +3,7 @@ import cors from 'cors';
 import { config } from './config.js';
 import { getDbStatus as defaultGetDbStatus } from './db.js';
 import { createIncidentsRouter } from './routes/incidents.js';
+import { createLandmarksRouter } from './routes/landmarks.js';
 import { createTurnRouter } from './routes/turn.js';
 import { createTicketsRouter } from './routes/tickets.js';
 import { createVoiceRouter } from './routes/voice.js';
@@ -24,6 +25,7 @@ export function createApp({
   adminKey = '',
   clientUrl = config.clientUrl,
   rateLimit = {},
+  geocoder,
 } = {}) {
   const app = express();
   const allowedOrigins = parseAllowedOrigins(clientUrl);
@@ -45,17 +47,22 @@ export function createApp({
   const limiter = createRateLimiter(rateLimit);
   const adminOnly = requireAdmin(adminKey);
 
-  app.use('/api/turn', limiter, createTurnRouter({ llmClient, onIncidentUpdated }));
+  app.use(
+    '/api/turn',
+    limiter,
+    createTurnRouter({ llmClient, onIncidentUpdated, geocoder })
+  );
   app.use(
     '/api/incidents',
     adminOnly,
     createIncidentsRouter({ onIncidentUpdated })
   );
+  app.use('/api/landmarks', adminOnly, createLandmarksRouter());
   app.use('/api/tickets', adminOnly, createTicketsRouter({ onIncidentUpdated }));
   app.use(
     '/api/voice',
     limiter,
-    createVoiceRouter({ llmClient, onIncidentUpdated, speechService })
+    createVoiceRouter({ llmClient, onIncidentUpdated, speechService, geocoder })
   );
 
   return app;

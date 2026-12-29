@@ -1,13 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import {
   ambiguousLandmarkReply,
+  askNearbyLandmarkReply,
   confirmLandmarkReply,
   createdReply,
   deniedLandmarkReply,
   detectLanguage,
   fallbackBusyReply,
+  geocodedConfirmReply,
   getTypeLabel,
   mergedReply,
+  needsReviewCreatedReply,
   pickTtsLanguageCode,
   unknownLandmarkReply,
 } from '../src/services/replies.js';
@@ -66,5 +69,26 @@ describe('language helpers and localized replies', () => {
 
     expect(getTypeLabel('te', 'water_leak')).toMatch(/లీక్/);
     expect(getTypeLabel('tenglish', 'water_leak')).toBe('water leak');
+  });
+
+  it('localizes geocoded, nearby-landmark and needs-review replies', () => {
+    expect(geocodedConfirmReply('tenglish', { placeName: 'Kambalakonda' })).toContain(
+      'Kambalakonda'
+    );
+    expect(geocodedConfirmReply('te', { placeName: 'Kambalakonda' })).toMatch(/సరైనదేనా/);
+    expect(askNearbyLandmarkReply('tenglish')).toMatch(/landmark/i);
+    expect(askNearbyLandmarkReply('te')).toMatch(/ల్యాండ్/);
+    expect(
+      needsReviewCreatedReply('tenglish', {
+        landmarkText: 'Mystery Colony',
+        etaMinutes: 90,
+      })
+    ).toMatch(/needs review/i);
+    expect(
+      needsReviewCreatedReply('te', {
+        landmarkText: 'Mystery Colony',
+        etaMinutes: 90,
+      })
+    ).toMatch(/needs review/i);
   });
 });

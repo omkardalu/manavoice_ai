@@ -90,6 +90,28 @@ export function mergedReply(lang, { landmarkName, type, households, etaMinutes }
   return `${landmarkName} daggara unna ${typeLabel} report lo mee call add chesamu (households: ${households}). ${eta}`;
 }
 
+export function geocodedConfirmReply(lang, { placeName }) {
+  if (lang === 'te') {
+    return `మీరు చెప్పింది "${placeName}" (విశాఖపట్నం దగ్గర) — ఇది సరైనదేనా? (అవును అని చెప్పండి.)`;
+  }
+  return `Meeru cheppindi "${placeName}" (Visakhapatnam daggara) — idi correct ena? (Yes / Avunu ani confirm cheyandi.)`;
+}
+
+export function askNearbyLandmarkReply(lang) {
+  if (lang === 'te') {
+    return 'ఆ ప్రదేశం నా జాబితాలో లేదు, మ్యాప్‌లో కూడా దొరకలేదు. దయచేసి దగ్గరలో ఉన్న ప్రధాన ల్యాండ్‌మార్క్ ఒకటి చెప్పండి.';
+  }
+  return 'Aa place naa list lo ledu, map lo kuda dorakaledu. Dayachesi daggara unna main landmark okati cheppandi.';
+}
+
+export function needsReviewCreatedReply(lang, { landmarkText, etaMinutes }) {
+  const eta = etaLabel(lang, etaMinutes);
+  if (lang === 'te') {
+    return `మీ మాటల్లోనే "${landmarkText}" గా నమోదు చేశాము. లొకేషన్ ఇంకా ధృవీకరించాల్సి ఉంది (needs review). ${eta}`;
+  }
+  return `Mee matallo ne "${landmarkText}" ga report register chesamu. Location inka verify kavali (needs review). ${eta}`;
+}
+
 export function fallbackBusyReply(lang) {
   if (lang === 'te') {
     return 'ప్రస్తుతం AI సేవ కొంచెం బిజీగా ఉంది. దయచేసి మీ సమస్య (కరెంట్ / నీరు / డ్రెయిన్) మరియు ఏరియా పేరు చెప్పండి.';

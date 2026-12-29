@@ -21,6 +21,7 @@ export function createVoiceRouter({
     transcribeAudio: defaultTranscribeAudio,
     synthesizeSpeech: defaultSynthesizeSpeech,
   },
+  geocoder,
 } = {}) {
   const router = Router();
 
@@ -60,6 +61,7 @@ export function createVoiceRouter({
         text: transcript,
         llmClient,
         onIncidentUpdated,
+        geocoder,
       });
 
       let audioBase64 = null;

@@ -104,8 +104,9 @@
 - [x] 11.1 Resolver: attached suffix stripping (Gajuwakalo, గాజువాకలో) and fuzzy matching, ambiguity preserved
 - [x] 11.2 Expand Visakhapatnam landmark seed list with English, Tenglish and Telugu aliases
 - [x] 11.3 Agent robustness: retry landmark lookup on the full caller text and prompt guidance
+- [x] 11.4 Unknown places: Nominatim geocoding (Visakhapatnam, rate-limited, cached), nearby-landmark retry, needs_review fallback, geocoded 200 m dedup, Gemini-interpreted corrections, dashboard landmark assignment
 
-- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 16 files, 86 tests passed; `npm --prefix client run build` -> succeeded)
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 18 files, 99 tests passed; `npm --prefix client run build` -> succeeded; live `geocodePlace('Kambalakonda')` -> returned Visakhapatnam coordinates 17.779, 83.340)
 - [ ] My check: pending
 
 ## Stage 12: Extensions

@@ -6,19 +6,27 @@ import {
   classifyIncidentTypeFallback,
   runAgentTurn,
 } from '../services/agent.js';
-import { createOrMergeIncident, getMockEtaMinutes } from '../services/dedup.js';
+import {
+  createNeedsReviewIncident,
+  createOrMergeGeocodedIncident,
+  createOrMergeIncident,
+  getMockEtaMinutes,
+} from '../services/dedup.js';
 import { createTicketsForIncident } from '../services/dispatch.js';
+import { geocodePlace } from '../services/geocode.js';
 import { resolveLandmark } from '../services/landmarks.js';
 import {
   ambiguousLandmarkReply,
+  askNearbyLandmarkReply,
   confirmLandmarkReply,
   createdReply,
   deniedLandmarkReply,
   detectLanguage,
   fallbackBusyReply,
+  geocodedConfirmReply,
   landmarkMissingReply,
   mergedReply,
-  unknownLandmarkReply,
+  needsReviewCreatedReply,
 } from '../services/replies.js';
 import { detectHazard, SAFETY_WARNING_TE } from '../services/safety.js';
 
@@ -49,14 +57,33 @@ const CONFIRM_NO = new Set([
   'n',
   'wrong',
   'ledu',
+  'ledhu',
   'kaadu',
+  'kaadhu',
   'kadu',
   'కాదు',
   'లేదు',
   'తప్పు',
 ]);
 
-function classifyConfirmation(text) {
+const CONFIRM_FILLERS = new Set([
+  'daggara',
+  'deggara',
+  'pakkana',
+  'lo',
+  'near',
+  'opp',
+  'opposite',
+  'beside',
+  'దగ్గర',
+  'పక్కన',
+  'లో',
+]);
+
+// A reply is only a clear "yes"/"no" when every meaningful word is a
+// confirmation word. Anything else (e.g. "kaadu, Simhachalam daggara") is a
+// correction for the agent to interpret.
+export function classifyConfirmation(text) {
   const cleaned = text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s\u0C00-\u0C7F]/gu, ' ')
@@ -64,18 +91,81 @@ function classifyConfirmation(text) {
     .trim();
 
   if (!cleaned) return 'other';
-  const tokens = cleaned.split(' ');
-  if (
-    tokens.length <= 3 &&
-    tokens.some((t) => CONFIRM_YES.has(t)) &&
-    !tokens.some((t) => CONFIRM_NO.has(t))
-  ) {
-    return 'yes';
-  }
-  if (tokens.length <= 3 && tokens.some((t) => CONFIRM_NO.has(t))) {
-    return 'no';
-  }
+
+  const tokens = cleaned
+    .split(' ')
+    .filter((t) => t && !CONFIRM_FILLERS.has(t));
+
+  if (tokens.length === 0) return 'other';
+
+  const hasYes = tokens.some((t) => CONFIRM_YES.has(t));
+  const hasNo = tokens.some((t) => CONFIRM_NO.has(t));
+  const allYes = tokens.every((t) => CONFIRM_YES.has(t));
+  const allNo = tokens.every((t) => CONFIRM_NO.has(t));
+
+  if (hasYes && !hasNo && allYes) return 'yes';
+  if (hasNo && !hasYes && allNo) return 'no';
   return 'other';
+}
+
+const EMPTY_DRAFT = {
+  type: null,
+  landmarkId: null,
+  landmarkText: '',
+  lat: null,
+  lng: null,
+  source: null,
+  awaiting: null,
+  nearbyAsked: false,
+  originalText: '',
+};
+
+function clearDraft(session) {
+  session.draft = { ...EMPTY_DRAFT };
+}
+
+function plainDraft(draft) {
+  const source = draft?.toObject ? draft.toObject() : { ...(draft || {}) };
+  return { ...EMPTY_DRAFT, ...source };
+}
+
+function seededDraft(type, landmark, originalText) {
+  return {
+    ...EMPTY_DRAFT,
+    type,
+    landmarkId: landmark._id,
+    landmarkText: landmark.name,
+    source: 'seeded',
+    awaiting: 'confirm',
+    originalText,
+  };
+}
+
+function geocodedDraft(type, placeName, geo, originalText) {
+  return {
+    ...EMPTY_DRAFT,
+    type,
+    landmarkId: null,
+    landmarkText: placeName,
+    lat: geo.lat,
+    lng: geo.lng,
+    source: 'geocoded',
+    awaiting: 'confirm',
+    originalText,
+  };
+}
+
+function nearbyDraft(type, landmarkText, originalText) {
+  return {
+    ...EMPTY_DRAFT,
+    type,
+    landmarkId: null,
+    landmarkText,
+    source: null,
+    awaiting: 'nearby',
+    nearbyAsked: true,
+    originalText,
+  };
 }
 
 export async function processTextTurn({
@@ -83,6 +173,7 @@ export async function processTextTurn({
   text,
   llmClient,
   onIncidentUpdated,
+  geocoder = geocodePlace,
 }) {
   const emitUpdate = (incidentId) => {
     if (typeof onIncidentUpdated === 'function' && incidentId) {
@@ -99,6 +190,20 @@ export async function processTextTurn({
     session.language = 'te';
   }
   const lang = session.language || 'tenglish';
+
+  async function replyWith(reply, { incidentId = null, safety = false } = {}) {
+    session.messages.push({ role: 'user', text });
+    session.messages.push({ role: 'assistant', text: reply });
+    if (incidentId) {
+      session.incidentId = incidentId;
+    }
+    await session.save();
+    return {
+      reply,
+      incidentId: incidentId ? String(incidentId) : null,
+      safety,
+    };
+  }
 
   // 1. Pure-code safety interception runs before everything else
   if (detectHazard(text) && !session.safetyWarned) {
@@ -125,124 +230,273 @@ export async function processTextTurn({
     };
   }
 
-  // 2. Check confirmation of a pending draft location before creating any incident
-  if (session.draft?.type && session.draft?.landmarkId) {
+  async function safeGeocode(query) {
+    try {
+      const geo = await geocoder(query);
+      if (
+        geo &&
+        Number.isFinite(geo.lat) &&
+        Number.isFinite(geo.lng)
+      ) {
+        return geo;
+      }
+    } catch {
+      // Geocoder failures fall through to the nearby-landmark question.
+    }
+    return null;
+  }
+
+  async function createSeededIncident(type, landmark) {
+    const { incident, merged } = await createOrMergeIncident({
+      type,
+      landmark,
+      callerId,
+      safetyWarned: session.safetyWarned,
+    });
+    if (!merged) {
+      await createTicketsForIncident(incident);
+    }
+    const reply = merged
+      ? mergedReply(lang, {
+          landmarkName: landmark.name,
+          type,
+          households: incident.households,
+          etaMinutes: incident.etaMinutes,
+        })
+      : createdReply(lang, {
+          landmarkName: landmark.name,
+          type,
+          etaMinutes: incident.etaMinutes,
+        });
+    emitUpdate(incident._id);
+    return { reply, incidentId: incident._id };
+  }
+
+  async function createGeocodedIncident(draft) {
+    const { incident, merged } = await createOrMergeGeocodedIncident({
+      type: draft.type,
+      lat: draft.lat,
+      lng: draft.lng,
+      landmarkText: draft.landmarkText,
+      callerId,
+      safetyWarned: session.safetyWarned,
+    });
+    if (!merged) {
+      await createTicketsForIncident(incident);
+    }
+    const reply = merged
+      ? mergedReply(lang, {
+          landmarkName: draft.landmarkText,
+          type: draft.type,
+          households: incident.households,
+          etaMinutes: incident.etaMinutes,
+        })
+      : createdReply(lang, {
+          landmarkName: draft.landmarkText,
+          type: draft.type,
+          etaMinutes: incident.etaMinutes,
+        });
+    emitUpdate(incident._id);
+    return { reply, incidentId: incident._id };
+  }
+
+  async function createNeedsReview(draft) {
+    const exactWords = draft.originalText || draft.landmarkText || text;
+    const { incident } = await createNeedsReviewIncident({
+      type: draft.type,
+      landmarkText: exactWords,
+      callerId,
+      safetyWarned: session.safetyWarned,
+    });
+    await createTicketsForIncident(incident);
+    const reply = needsReviewCreatedReply(lang, {
+      landmarkText: exactWords,
+      etaMinutes: incident.etaMinutes,
+    });
+    emitUpdate(incident._id);
+    return { reply, incidentId: incident._id };
+  }
+
+  // Resolve a place for a known incident type: seeded landmarks first, then
+  // Nominatim geocoding, then ask once for a nearby landmark.
+  async function handlePlaceForType(type, landmarkText, originalText) {
+    let match = await resolveLandmark(landmarkText);
+    if (match.status === 'none' && originalText && originalText !== landmarkText) {
+      // The LLM may extract a paraphrased place; retry with the caller's text.
+      match = await resolveLandmark(originalText);
+    }
+
+    if (match.status === 'matched') {
+      session.draft = seededDraft(type, match.landmark, originalText);
+      return confirmLandmarkReply(lang, {
+        landmarkName: match.landmark.name,
+        type,
+      });
+    }
+
+    if (match.status === 'ambiguous') {
+      clearDraft(session);
+      const names = match.matches
+        .slice(0, 4)
+        .map((m) => m.name)
+        .join(', ');
+      return ambiguousLandmarkReply(lang, names);
+    }
+
+    const geo = await safeGeocode(landmarkText);
+    if (geo) {
+      const placeName = geo.name || geo.displayName || landmarkText;
+      session.draft = geocodedDraft(type, placeName, geo, originalText);
+      return geocodedConfirmReply(lang, { placeName });
+    }
+
+    session.draft = nearbyDraft(type, landmarkText, originalText);
+    return askNearbyLandmarkReply(lang);
+  }
+
+  // 2. Pending draft confirmation
+  if (session.draft?.type && session.draft?.awaiting === 'confirm') {
     const confirmation = classifyConfirmation(text);
 
     if (confirmation === 'yes') {
-      const landmark = await Landmark.findById(session.draft.landmarkId);
+      const draft = plainDraft(session.draft);
+
+      if (
+        draft.source === 'geocoded' &&
+        Number.isFinite(draft.lat) &&
+        Number.isFinite(draft.lng)
+      ) {
+        clearDraft(session);
+        const created = await createGeocodedIncident(draft);
+        return replyWith(created.reply, { incidentId: created.incidentId });
+      }
+
+      const landmark = draft.landmarkId
+        ? await Landmark.findById(draft.landmarkId)
+        : null;
       if (!landmark) {
-        session.draft = { type: null, landmarkId: null };
-        const reply = landmarkMissingReply(lang);
-        session.messages.push({ role: 'user', text });
-        session.messages.push({ role: 'assistant', text: reply });
-        await session.save();
-        return { reply, incidentId: null, safety: false };
+        clearDraft(session);
+        return replyWith(landmarkMissingReply(lang));
       }
 
-      const { incident, merged } = await createOrMergeIncident({
-        type: session.draft.type,
-        landmark,
-        callerId,
-        safetyWarned: session.safetyWarned,
-      });
-      if (!merged) {
-        await createTicketsForIncident(incident);
-      }
-
-      const reply = merged
-        ? mergedReply(lang, {
-            landmarkName: landmark.name,
-            type: session.draft.type,
-            households: incident.households,
-            etaMinutes: incident.etaMinutes,
-          })
-        : createdReply(lang, {
-            landmarkName: landmark.name,
-            type: session.draft.type,
-            etaMinutes: incident.etaMinutes,
-          });
-
-      session.draft = { type: null, landmarkId: null };
-      session.incidentId = incident._id;
-      session.messages.push({ role: 'user', text });
-      session.messages.push({ role: 'assistant', text: reply });
-      await session.save();
-
-      emitUpdate(incident._id);
-
-      return {
-        reply,
-        incidentId: incident._id.toString(),
-        safety: false,
-      };
+      clearDraft(session);
+      const created = await createSeededIncident(draft.type, landmark);
+      return replyWith(created.reply, { incidentId: created.incidentId });
     }
 
     if (confirmation === 'no') {
-      session.draft = { type: null, landmarkId: null };
-      const reply = deniedLandmarkReply(lang);
-      session.messages.push({ role: 'user', text });
-      session.messages.push({ role: 'assistant', text: reply });
-      await session.save();
-
-      return {
-        reply,
-        incidentId: null,
-        safety: false,
-      };
+      clearDraft(session);
+      return replyWith(deniedLandmarkReply(lang));
     }
 
-    session.draft = { type: null, landmarkId: null };
+    // Not a clear yes/no: let Gemini interpret it as a correction or question
+    // without discarding the pending draft.
+    const history = session.messages.map((m) => ({
+      role: m.role,
+      text: m.text,
+    }));
+
+    const handleCreateIncident = async ({ type, landmarkText }) => {
+      const reply = await handlePlaceForType(type, landmarkText, text);
+      return { skipFollowUp: true, incidentId: null, reply };
+    };
+
+    let result;
+    try {
+      result = await runAgentTurn({
+        text,
+        messages: history,
+        llmClient,
+        onCreateIncident: handleCreateIncident,
+      });
+    } catch (err) {
+      console.error('Agent error, using deterministic fallback:', err.message);
+      const existingType = session.draft.type;
+      const match = await resolveLandmark(text);
+      if (match.status === 'matched') {
+        session.draft = seededDraft(existingType, match.landmark, text);
+        result = {
+          reply: confirmLandmarkReply(lang, {
+            landmarkName: match.landmark.name,
+            type: existingType,
+          }),
+          incidentId: null,
+          safety: false,
+        };
+      } else if (match.status === 'ambiguous') {
+        const names = match.matches
+          .slice(0, 4)
+          .map((m) => m.name)
+          .join(', ');
+        result = {
+          reply: ambiguousLandmarkReply(lang, names),
+          incidentId: null,
+          safety: false,
+        };
+      } else {
+        result = {
+          reply: fallbackBusyReply(lang),
+          incidentId: null,
+          safety: false,
+        };
+      }
+    }
+
+    return replyWith(result.reply, {
+      incidentId: result.incidentId,
+      safety: Boolean(result.safety),
+    });
   }
 
-  // 3. Normal agent turn (resolves landmark and requests confirmation before creating)
+  // 3. Waiting for a nearby landmark after geocoding failed (asked only once)
+  if (session.draft?.type && session.draft?.awaiting === 'nearby') {
+    const draft = plainDraft(session.draft);
+
+    const match = await resolveLandmark(text);
+    if (match.status === 'matched') {
+      session.draft = seededDraft(draft.type, match.landmark, draft.originalText);
+      return replyWith(
+        confirmLandmarkReply(lang, {
+          landmarkName: match.landmark.name,
+          type: draft.type,
+        })
+      );
+    }
+
+    if (match.status === 'ambiguous') {
+      const names = match.matches
+        .slice(0, 4)
+        .map((m) => m.name)
+        .join(', ');
+      return replyWith(ambiguousLandmarkReply(lang, names));
+    }
+
+    const geo = await safeGeocode(text);
+    if (geo) {
+      const placeName = geo.name || geo.displayName || text;
+      session.draft = geocodedDraft(
+        draft.type,
+        placeName,
+        geo,
+        draft.originalText
+      );
+      return replyWith(geocodedConfirmReply(lang, { placeName }));
+    }
+
+    clearDraft(session);
+    const created = await createNeedsReview(draft);
+    return replyWith(created.reply, { incidentId: created.incidentId });
+  }
+
+  // 4. Normal agent turn (resolves landmark and requests confirmation before creating)
   const history = session.messages.map((m) => ({
     role: m.role,
     text: m.text,
   }));
 
   const handleCreateIncident = async ({ type, landmarkText }) => {
-    let match = await resolveLandmark(landmarkText);
-    if (match.status === 'none') {
-      // The LLM may extract a paraphrased place; retry with the caller's text.
-      match = await resolveLandmark(text);
-    }
-
-    if (match.status === 'none') {
-      session.draft = { type: null, landmarkId: null };
-      return {
-        skipFollowUp: true,
-        incidentId: null,
-        reply: unknownLandmarkReply(lang, landmarkText),
-      };
-    }
-
-    if (match.status === 'ambiguous') {
-      session.draft = { type: null, landmarkId: null };
-      const names = match.matches
-        .slice(0, 4)
-        .map((m) => m.name)
-        .join(', ');
-      return {
-        skipFollowUp: true,
-        incidentId: null,
-        reply: ambiguousLandmarkReply(lang, names),
-      };
-    }
-
-    session.draft = {
-      type,
-      landmarkId: match.landmark._id,
-    };
-
-    return {
-      skipFollowUp: true,
-      incidentId: null,
-      reply: confirmLandmarkReply(lang, {
-        landmarkName: match.landmark.name,
-        type,
-      }),
-    };
+    const reply = await handlePlaceForType(type, landmarkText, text);
+    return { skipFollowUp: true, incidentId: null, reply };
   };
 
   let result;
@@ -257,10 +511,12 @@ export async function processTextTurn({
     console.error('Agent error, using deterministic fallback:', err.message);
     const fallbackType = classifyIncidentTypeFallback(text);
     if (fallbackType) {
-      result = await handleCreateIncident({
-        type: fallbackType,
-        landmarkText: text.slice(0, 120),
-      });
+      const reply = await handlePlaceForType(
+        fallbackType,
+        text.slice(0, 120),
+        text
+      );
+      result = { reply, incidentId: null, safety: false };
     } else {
       result = {
         reply: fallbackBusyReply(lang),
@@ -270,24 +526,16 @@ export async function processTextTurn({
     }
   }
 
-  session.messages.push({ role: 'user', text });
-  session.messages.push({ role: 'assistant', text: result.reply });
-  if (result.incidentId) {
-    session.incidentId = result.incidentId;
-  }
-  await session.save();
-
-  return {
-    reply: result.reply,
+  return replyWith(result.reply, {
     incidentId: result.incidentId,
     safety: Boolean(result.safety),
-  };
+  });
 }
 
 export const MAX_CALLER_ID_LENGTH = 100;
 export const MAX_TEXT_LENGTH = 500;
 
-export function createTurnRouter({ llmClient, onIncidentUpdated } = {}) {
+export function createTurnRouter({ llmClient, onIncidentUpdated, geocoder } = {}) {
   const router = Router();
 
   router.post('/', async (req, res) => {
@@ -319,6 +567,7 @@ export function createTurnRouter({ llmClient, onIncidentUpdated } = {}) {
         text,
         llmClient,
         onIncidentUpdated,
+        geocoder,
       });
       return res.json(result);
     } catch (err) {

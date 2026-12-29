@@ -103,3 +103,27 @@ export async function verifyIncident({ incidentId, callerId, answer }) {
   }
   return data;
 }
+
+export async function getLandmarks() {
+  const res = await fetch(`${API_URL}/api/landmarks`, {
+    headers: adminHeaders(),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Failed to load landmarks (${res.status})`);
+  }
+  return data.landmarks || [];
+}
+
+export async function assignIncidentLocation({ incidentId, landmarkId }) {
+  const res = await fetch(`${API_URL}/api/incidents/${incidentId}/location`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...adminHeaders() },
+    body: JSON.stringify({ landmarkId }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Failed to assign landmark (${res.status})`);
+  }
+  return data;
+}

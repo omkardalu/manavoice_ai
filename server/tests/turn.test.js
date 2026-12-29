@@ -114,6 +114,7 @@ describe('POST /api/turn', () => {
 
     const app = createApp({
       llmClient: { generateContent: mockGenerateContent },
+      geocoder: async () => null,
     });
 
     const res = await request(app).post('/api/turn').send({
@@ -413,6 +414,7 @@ describe('POST /api/turn', () => {
       llmClient: {
         generateContent: vi.fn().mockRejectedValue(new Error('LLM unavailable')),
       },
+      geocoder: async () => null,
     });
 
     const res = await request(app).post('/api/turn').send({

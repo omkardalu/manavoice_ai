@@ -11,4 +11,7 @@ export const config = {
   sarvamApiKey: process.env.SARVAM_API_KEY || '',
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
   adminKey: process.env.ADMIN_KEY || '',
+  nominatimUserAgent:
+    process.env.NOMINATIM_USER_AGENT ||
+    'ManaVoiceAI/1.0 (+https://github.com/omkardalu/manavoice_ai)',
 };

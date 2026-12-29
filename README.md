@@ -26,6 +26,7 @@ Telugu and Tenglish civic utility triage assistant for reporting power, water, a
 1. Configure `server/.env` (see `server/.env.example`):
    - `PORT`, `MONGODB_URI`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `SARVAM_API_KEY`, `CLIENT_URL`
    - `ADMIN_KEY` (optional locally; required on the deployed backend). When set, the Dashboard, ticket-done and verify endpoints require this key via the **Admin key** box on the Dashboard page (`x-admin-key` header), and live Socket.IO updates require the same token.
+   - `NOMINATIM_USER_AGENT` (optional): identifies this app to OpenStreetMap Nominatim when geocoding unknown places. Requests are limited to Visakhapatnam, throttled to at most 1 per second and cached in memory per the Nominatim usage policy.
 2. Configure `client/.env` if pointing at a non-local backend (see `client/.env.example`):
    - `VITE_API_URL`
 3. Install & run:

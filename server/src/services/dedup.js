@@ -46,6 +46,7 @@ export async function findActiveIncident(
     type,
     feederId,
     status: { $ne: 'verified' },
+    locationStatus: { $ne: 'needs_review' },
     createdAt: { $gte: cutoff },
   }).sort({ createdAt: -1 });
 }
@@ -178,5 +179,153 @@ export async function createOrMergeIncident({
   }
 
   const incident = await Incident.create(newIncident);
+  return { incident, merged: false };
+}
+
+export const GEO_DEDUP_RADIUS_M = 200;
+const EARTH_RADIUS_M = 6_371_000;
+
+export function distanceMeters(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) ** 2;
+  return 2 * EARTH_RADIUS_M * Math.asin(Math.sqrt(a));
+}
+
+export async function findNearbyActiveIncident(
+  type,
+  lat,
+  lng,
+  { now = new Date(), radiusMeters = GEO_DEDUP_RADIUS_M } = {}
+) {
+  if (!type || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return null;
+  }
+
+  const cutoff = new Date(now.getTime() - DEDUP_WINDOW_MS);
+  const candidates = await Incident.find({
+    type,
+    status: { $ne: 'verified' },
+    locationStatus: { $ne: 'needs_review' },
+    createdAt: { $gte: cutoff },
+    lat: { $ne: null },
+    lng: { $ne: null },
+  });
+
+  let best = null;
+  let bestDistance = Infinity;
+  for (const incident of candidates) {
+    const distance = distanceMeters(lat, lng, incident.lat, incident.lng);
+    if (distance <= radiusMeters && distance < bestDistance) {
+      best = incident;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+function makeGeoActiveKey(type, lat, lng) {
+  if (!type || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return null;
+  }
+  return `geo:${type}:${lat.toFixed(3)}:${lng.toFixed(3)}`;
+}
+
+export async function createOrMergeGeocodedIncident({
+  type,
+  lat,
+  lng,
+  landmarkText,
+  callerId,
+  safetyWarned = false,
+  now = new Date(),
+}) {
+  const existing = await findNearbyActiveIncident(type, lat, lng, { now });
+
+  if (existing) {
+    const incident = await mergeIntoIncident({
+      incidentId: existing._id,
+      callerId,
+      safetyWarned,
+    });
+    return { incident: incident || existing, merged: true };
+  }
+
+  const priority = safetyWarned ? 'critical' : 'normal';
+  const etaMinutes = getMockEtaMinutes(priority);
+  const activeKey = makeGeoActiveKey(type, lat, lng);
+  const newIncident = {
+    type,
+    landmarkId: null,
+    landmarkText,
+    feederId: null,
+    ward: null,
+    waterZone: null,
+    locationStatus: 'geocoded',
+    lat,
+    lng,
+    reporters: [callerId],
+    households: 1,
+    priority,
+    status: 'open',
+    etaMinutes,
+    activeKey,
+  };
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const incident = await Incident.create(newIncident);
+      return { incident, merged: false };
+    } catch (err) {
+      if (err?.code !== 11000) {
+        throw err;
+      }
+      const holder = await Incident.findOne({ activeKey });
+      if (holder) {
+        const incident = await mergeIntoIncident({
+          incidentId: holder._id,
+          callerId,
+          safetyWarned,
+        });
+        return { incident: incident || holder, merged: true };
+      }
+    }
+  }
+
+  const incident = await Incident.create(newIncident);
+  return { incident, merged: false };
+}
+
+// needs_review incidents are never merged with anything: every unlocated
+// report stays separate until a dispatcher assigns a real landmark.
+export async function createNeedsReviewIncident({
+  type,
+  landmarkText,
+  callerId,
+  safetyWarned = false,
+}) {
+  const priority = safetyWarned ? 'critical' : 'normal';
+  const incident = await Incident.create({
+    type,
+    landmarkId: null,
+    landmarkText,
+    feederId: null,
+    ward: null,
+    waterZone: null,
+    locationStatus: 'needs_review',
+    lat: null,
+    lng: null,
+    reporters: [callerId],
+    households: 1,
+    priority,
+    status: 'open',
+    etaMinutes: getMockEtaMinutes(priority),
+    activeKey: null,
+  });
   return { incident, merged: false };
 }

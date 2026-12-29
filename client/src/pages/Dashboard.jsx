@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
   API_URL,
+  assignIncidentLocation,
   getAdminKey,
   getIncidents,
+  getLandmarks,
   markTicketDone,
   setAdminKey,
   verifyIncident,
@@ -53,6 +55,9 @@ export default function Dashboard() {
   const [error, setError] = useState('');
   const [adminKeyInput, setAdminKeyInput] = useState(getAdminKey);
   const [appliedAdminKey, setAppliedAdminKey] = useState(getAdminKey);
+  const [landmarks, setLandmarks] = useState([]);
+  const [assignSelections, setAssignSelections] = useState({});
+  const [busyAssignId, setBusyAssignId] = useState(null);
 
   const loadIncidents = useCallback(async () => {
     try {
@@ -99,6 +104,37 @@ export default function Dashboard() {
     setAdminKey(next);
     setAppliedAdminKey(next);
     loadIncidents();
+  }
+
+  useEffect(() => {
+    let active = true;
+    getLandmarks()
+      .then((list) => {
+        if (active) setLandmarks(list);
+      })
+      .catch(() => {
+        // Landmarks are only needed for assigning needs_review incidents.
+      });
+    return () => {
+      active = false;
+    };
+  }, [appliedAdminKey]);
+
+  async function handleAssign(incidentId) {
+    const landmarkId = assignSelections[incidentId];
+    if (!landmarkId) return;
+
+    setBusyAssignId(incidentId);
+    setError('');
+    try {
+      await assignIncidentLocation({ incidentId, landmarkId });
+      setAssignSelections((prev) => ({ ...prev, [incidentId]: '' }));
+      await loadIncidents();
+    } catch (err) {
+      setError(err.message || 'Could not assign landmark.');
+    } finally {
+      setBusyAssignId(null);
+    }
   }
 
   async function handleDone(ticketId) {
@@ -268,6 +304,16 @@ export default function Dashboard() {
                   >
                     {incident.status.replace('_', ' ')}
                   </span>
+                  {incident.locationStatus === 'needs_review' && (
+                    <span className="rounded-full border border-orange-300 bg-orange-100 px-2.5 py-0.5 text-xs font-semibold text-orange-900">
+                      needs review
+                    </span>
+                  )}
+                  {incident.locationStatus === 'geocoded' && (
+                    <span className="rounded-full border border-sky-300 bg-sky-100 px-2.5 py-0.5 text-xs font-medium text-sky-800">
+                      geocoded
+                    </span>
+                  )}
                   <button
                     type="button"
                     disabled={!awaiting}
@@ -280,6 +326,42 @@ export default function Dashboard() {
                   </button>
                 </div>
               </div>
+
+              {incident.locationStatus === 'needs_review' && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-orange-200 bg-orange-50 p-3">
+                  <span className="text-xs font-medium text-orange-900">
+                    Location needs review — assign a landmark:
+                  </span>
+                  <select
+                    value={assignSelections[incident._id] || ''}
+                    onChange={(e) =>
+                      setAssignSelections((prev) => ({
+                        ...prev,
+                        [incident._id]: e.target.value,
+                      }))
+                    }
+                    disabled={busyAssignId === incident._id}
+                    className="min-w-[200px] rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-orange-500 focus:outline-none"
+                  >
+                    <option value="">Select landmark...</option>
+                    {landmarks.map((lm) => (
+                      <option key={lm._id} value={lm._id}>
+                        {lm.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={
+                      !assignSelections[incident._id] || busyAssignId === incident._id
+                    }
+                    onClick={() => handleAssign(incident._id)}
+                    className="rounded-lg bg-orange-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-orange-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+                  >
+                    {busyAssignId === incident._id ? 'Assigning...' : 'Assign landmark'}
+                  </button>
+                </div>
+              )}
 
               {callbackOpen && (
                 <div className="mt-4 space-y-2 rounded-xl border border-purple-200 bg-purple-50 p-3">

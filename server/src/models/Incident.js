@@ -76,6 +76,19 @@ const incidentSchema = new mongoose.Schema(
       type: Number,
       default: null,
     },
+    locationStatus: {
+      type: String,
+      enum: ['resolved', 'geocoded', 'needs_review'],
+      default: 'resolved',
+    },
+    lat: {
+      type: Number,
+      default: null,
+    },
+    lng: {
+      type: Number,
+      default: null,
+    },
     verifications: {
       type: [
         {
