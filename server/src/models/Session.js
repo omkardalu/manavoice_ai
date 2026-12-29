@@ -56,7 +56,7 @@ const sessionSchema = new mongoose.Schema(
       },
       awaiting: {
         type: String,
-        enum: ['confirm', 'nearby', null],
+        enum: ['confirm', 'nearby', 'triage', 'summary_confirm', null],
         default: null,
       },
       nearbyAsked: {
@@ -81,6 +81,37 @@ const sessionSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Incident',
       default: null,
+    },
+    triage: {
+      type: {
+        type: String,
+        default: null,
+      },
+      facts: {
+        type: mongoose.Schema.Types.Mixed,
+        default: () => ({}),
+      },
+      askedFacts: {
+        type: [String],
+        default: [],
+      },
+      lastAskedFact: {
+        type: String,
+        default: null,
+      },
+      questionCount: {
+        type: Number,
+        default: 0,
+      },
+      danger: {
+        type: Boolean,
+        default: false,
+      },
+      stage: {
+        type: String,
+        enum: ['collecting', 'confirming', null],
+        default: null,
+      },
     },
   },
   { timestamps: true }

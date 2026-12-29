@@ -58,14 +58,13 @@ export function classifyIncidentTypeFallback(text) {
 
 export const SYSTEM_PROMPT = [
   'You are ManaVoice AI, a calm civic utility helpline assistant for Visakhapatnam.',
-  'Reply briefly (1-2 short sentences) in the caller\'s language: Telugu script if they write in Telugu, or Tenglish (Telugu written in English letters) if they write in Tenglish or English.',
-  'Ask only one question at a time.',
+  "Reply briefly in the caller's language: Telugu script if they write in Telugu, or Tenglish (Telugu written in English letters) if they write in Tenglish or English.",
+  'This is a real triage conversation: acknowledge what the caller said, give any urgent safety step only from the approved safety advice provided, then ask one question at a time.',
   'Never ask for pin codes or feeder IDs.',
-  'Never invent an ETA or status update.',
-  'As soon as both the problem type and the area or landmark are mentioned (for example "Gajuwaka lo current ledu" means power_outage at Gajuwaka), call the createIncident tool immediately. Do not ask extra follow-up questions before calling the tool.',
+  'Never invent an ETA, status update or safety advice.',
+  'When the problem type and area or landmark are mentioned (for example "Gajuwaka lo current ledu" means power_outage at Gajuwaka), call the createIncident tool with only the place or landmark name in landmarkText, not a full sentence.',
   'Problem types: live_wire_water, fallen_pole, power_outage, water_leak, blocked_drain.',
-  'When calling createIncident, put only the place or landmark name in landmarkText, not a full sentence.',
-  'Only ask one short clarifying question if the problem type or landmark is missing.',
+  'If the caller already mentioned answers to triage questions, include them in facts as fact/answer pairs; never ask again for a fact already given.',
 ].join(' ');
 
 export const CREATE_INCIDENT_TOOL = {
@@ -83,6 +82,19 @@ export const CREATE_INCIDENT_TOOL = {
       landmarkText: {
         type: Type.STRING,
         description: 'Area or landmark name mentioned by the caller.',
+      },
+      facts: {
+        type: Type.ARRAY,
+        description:
+          'Optional triage fact/answer pairs the caller already stated, e.g. anyone_hurt, scope.',
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            fact: { type: Type.STRING },
+            answer: { type: Type.STRING },
+          },
+          required: ['fact', 'answer'],
+        },
       },
     },
     required: ['type', 'landmarkText'],
@@ -109,9 +121,27 @@ export function validateCreateIncidentArgs(args) {
     };
   }
 
+  const value = { type, landmarkText };
+
+  if (args.facts !== undefined) {
+    if (!Array.isArray(args.facts)) {
+      return { ok: false, error: 'facts must be an array.' };
+    }
+    const facts = [];
+    for (const item of args.facts.slice(0, 10)) {
+      const fact = typeof item?.fact === 'string' ? item.fact.trim() : '';
+      const answer = typeof item?.answer === 'string' ? item.answer.trim() : '';
+      if (!fact || !answer || fact.length > 60 || answer.length > 300) {
+        return { ok: false, error: 'Invalid triage fact entry.' };
+      }
+      facts.push({ fact, answer });
+    }
+    value.facts = facts;
+  }
+
   return {
     ok: true,
-    value: { type, landmarkText },
+    value,
   };
 }
 
@@ -193,6 +223,69 @@ export function createGeminiClient({
       throw lastError;
     },
   };
+}
+
+export function buildTriagePrompt({
+  lang,
+  safetyAdvice,
+  nextQuestion,
+  summary,
+  stage,
+  danger,
+  incidentCreated,
+  nextSteps,
+}) {
+  const parts = [
+    'You are ManaVoice AI, a calm civic utility helpline assistant for Visakhapatnam.',
+    lang === 'te'
+      ? 'Reply in Telugu script.'
+      : 'Reply in Tenglish (Telugu written in English letters).',
+    'Write ONE short reply (1-3 sentences). Do not use bullet points.',
+    'First acknowledge what the caller just said in one short sentence.',
+    `Include this approved safety advice exactly, word for word: "${safetyAdvice}". Do not add any other safety advice.`,
+    'Never ask for pin codes or feeder IDs. Never invent an ETA or status update.',
+    'Ask only one question in the whole reply.',
+  ];
+
+  if (stage === 'confirm') {
+    parts.push(
+      `Then summarise the problem and location: ${summary}. Then ask one confirmation question: "Idi correct ena? (Avunu / Ledu)".`
+    );
+  } else if (stage === 'danger_summary') {
+    parts.push(
+      `Then summarise the problem and location: ${summary}. Say that a ticket has been created and what happens next: ${nextSteps}.`
+    );
+  } else if (stage === 'confirm_retry') {
+    parts.push(
+      'Ask the caller to answer the confirmation with Avunu (yes) or Ledu (no).'
+    );
+  } else {
+    if (danger && incidentCreated) {
+      parts.push('Say briefly that their report is registered and a ticket is created.');
+    }
+    parts.push(
+      `Then ask exactly this one question: "${nextQuestion}". Do not ask anything else.`
+    );
+  }
+
+  return parts.join(' ');
+}
+
+export async function generateTriageReply({
+  llmClient,
+  history = [],
+  text,
+  context,
+}) {
+  const client = llmClient || createGeminiClient();
+  const systemInstruction = buildTriagePrompt(context);
+  const contents = buildContents(history, text);
+  const response = await client.generateContent({
+    contents,
+    systemInstruction,
+    tools: [],
+  });
+  return extractText(response);
 }
 
 export async function runAgentTurn({

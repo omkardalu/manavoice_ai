@@ -4,6 +4,7 @@ import { Landmark } from '../models/Landmark.js';
 import { Session } from '../models/Session.js';
 import {
   classifyIncidentTypeFallback,
+  generateTriageReply,
   runAgentTurn,
 } from '../services/agent.js';
 import {
@@ -18,17 +19,28 @@ import { resolveLandmark } from '../services/landmarks.js';
 import {
   ambiguousLandmarkReply,
   askNearbyLandmarkReply,
-  confirmLandmarkReply,
   createdReply,
   deniedLandmarkReply,
   detectLanguage,
   fallbackBusyReply,
   geocodedConfirmReply,
+  getTypeLabel,
   landmarkMissingReply,
   mergedReply,
   needsReviewCreatedReply,
 } from '../services/replies.js';
 import { detectHazard, SAFETY_WARNING_TE } from '../services/safety.js';
+import {
+  MAX_NON_DANGER_QUESTIONS,
+  TRIAGE_FACTS,
+  URGENT_DANGER_WARNING,
+  detectDanger,
+  factsToAnswerList,
+  getSafetyAdvice,
+  isDangerType,
+  isValidFact,
+  nextUnknownFact,
+} from '../services/triage.js';
 
 const CONFIRM_YES = new Set([
   'yes',
@@ -129,43 +141,51 @@ function plainDraft(draft) {
   return { ...EMPTY_DRAFT, ...source };
 }
 
-function seededDraft(type, landmark, originalText) {
+function emptyTriage() {
   return {
-    ...EMPTY_DRAFT,
-    type,
-    landmarkId: landmark._id,
-    landmarkText: landmark.name,
-    source: 'seeded',
-    awaiting: 'confirm',
-    originalText,
+    type: null,
+    facts: {},
+    askedFacts: [],
+    lastAskedFact: null,
+    questionCount: 0,
+    danger: false,
+    stage: null,
   };
 }
 
-function geocodedDraft(type, placeName, geo, originalText) {
-  return {
-    ...EMPTY_DRAFT,
-    type,
-    landmarkId: null,
-    landmarkText: placeName,
-    lat: geo.lat,
-    lng: geo.lng,
-    source: 'geocoded',
-    awaiting: 'confirm',
-    originalText,
-  };
+function resetTriage(session) {
+  session.triage = emptyTriage();
 }
 
-function nearbyDraft(type, landmarkText, originalText) {
-  return {
-    ...EMPTY_DRAFT,
-    type,
-    landmarkId: null,
-    landmarkText,
-    source: null,
-    awaiting: 'nearby',
-    nearbyAsked: true,
-    originalText,
-  };
+function plainTriage(triage) {
+  const source = triage?.toObject ? triage.toObject() : { ...(triage || {}) };
+  return { ...emptyTriage(), ...source, facts: { ...(source.facts || {}) } };
+}
+
+function locationFromDraft(draft) {
+  if (
+    draft.source === 'geocoded' &&
+    Number.isFinite(draft.lat) &&
+    Number.isFinite(draft.lng)
+  ) {
+    return {
+      source: 'geocoded',
+      landmarkId: null,
+      landmarkText: draft.landmarkText,
+      lat: draft.lat,
+      lng: draft.lng,
+    };
+  }
+  if (draft.landmarkId) {
+    return {
+      source: 'seeded',
+      landmarkId: draft.landmarkId,
+      landmarkText: draft.landmarkText,
+      lat: null,
+      lng: null,
+    };
+  }
+  return null;
 }
 
 export async function processTextTurn({
@@ -191,6 +211,31 @@ export async function processTextTurn({
   }
   const lang = session.language || 'tenglish';
 
+  const hazardNow = detectHazard(text) || detectDanger(text);
+  const firstHazard = hazardNow && !session.safetyWarned;
+
+  if (hazardNow) {
+    session.safetyWarned = true;
+    if (session.triage?.stage || session.triage?.type) {
+      session.triage.danger = true;
+    }
+    if (session.incidentId) {
+      await Incident.findByIdAndUpdate(session.incidentId, {
+        $set: {
+          priority: 'critical',
+          etaMinutes: getMockEtaMinutes('critical'),
+        },
+      });
+      emitUpdate(session.incidentId);
+    }
+  }
+
+  const history = () =>
+    session.messages.map((m) => ({
+      role: m.role,
+      text: m.text,
+    }));
+
   async function replyWith(reply, { incidentId = null, safety = false } = {}) {
     session.messages.push({ role: 'user', text });
     session.messages.push({ role: 'assistant', text: reply });
@@ -205,39 +250,44 @@ export async function processTextTurn({
     };
   }
 
-  // 1. Pure-code safety interception runs before everything else
-  if (detectHazard(text) && !session.safetyWarned) {
-    session.safetyWarned = true;
-
-    if (session.incidentId) {
-      await Incident.findByIdAndUpdate(session.incidentId, {
-        $set: {
-          priority: 'critical',
-          etaMinutes: getMockEtaMinutes('critical'),
+  // 1. First hazard in a session: fixed warning first; if the location is
+  // already clear, open a danger triage immediately.
+  if (firstHazard && !session.triage?.stage && !session.draft?.awaiting) {
+    const match = await resolveLandmark(text);
+    if (match.status === 'matched') {
+      const dangerType = classifyIncidentTypeFallback(text) || 'live_wire_water';
+      const reply = await startTriage({
+        type: dangerType,
+        location: {
+          source: 'seeded',
+          landmarkId: match.landmark._id,
+          landmarkText: match.landmark.name,
         },
+        originalText: text,
+        facts: {},
+        danger: true,
       });
-      emitUpdate(session.incidentId);
+      return replyWith(reply, {
+        incidentId: session.incidentId ? session.incidentId.toString() : null,
+        safety: true,
+      });
     }
 
-    session.messages.push({ role: 'user', text });
-    session.messages.push({ role: 'assistant', text: SAFETY_WARNING_TE });
-    await session.save();
-
-    return {
-      reply: SAFETY_WARNING_TE,
+    session.triage = { ...emptyTriage(), danger: true, stage: 'collecting' };
+    const question =
+      lang === 'te'
+        ? 'ఇది ఎక్కడ జరిగింది? దగ్గరలో ఉన్న ల్యాండ్‌మార్క్ చెప్పండి.'
+        : 'Idi ekkada jarigindi? Daggara unna landmark cheppandi.';
+    return replyWith(`${SAFETY_WARNING_TE} ${question}`, {
       incidentId: session.incidentId ? session.incidentId.toString() : null,
       safety: true,
-    };
+    });
   }
 
   async function safeGeocode(query) {
     try {
       const geo = await geocoder(query);
-      if (
-        geo &&
-        Number.isFinite(geo.lat) &&
-        Number.isFinite(geo.lng)
-      ) {
+      if (geo && Number.isFinite(geo.lat) && Number.isFinite(geo.lng)) {
         return geo;
       }
     } catch {
@@ -246,158 +296,272 @@ export async function processTextTurn({
     return null;
   }
 
-  async function createSeededIncident(type, landmark) {
-    const { incident, merged } = await createOrMergeIncident({
-      type,
-      landmark,
-      callerId,
-      safetyWarned: session.safetyWarned,
-    });
-    if (!merged) {
-      await createTicketsForIncident(incident);
+  function summaryText(type, facts) {
+    const typeLabel = getTypeLabel(lang, type);
+    const locationName =
+      session.draft?.landmarkText || session.draft?.originalText || '';
+    const answers = factsToAnswerList(type, facts, lang)
+      .map((f) => `${f.question} ${f.answer}`)
+      .join('; ');
+    if (lang === 'te') {
+      return `సమస్య: ${typeLabel}. ప్రదేశం: ${locationName}.${
+        answers ? ` సమాధానాలు: ${answers}.` : ''
+      }`;
     }
-    const reply = merged
-      ? mergedReply(lang, {
-          landmarkName: landmark.name,
-          type,
-          households: incident.households,
-          etaMinutes: incident.etaMinutes,
-        })
-      : createdReply(lang, {
-          landmarkName: landmark.name,
-          type,
-          etaMinutes: incident.etaMinutes,
-        });
-    emitUpdate(incident._id);
-    return { reply, incidentId: incident._id };
+    return `Problem: ${typeLabel}. Location: ${locationName}.${
+      answers ? ` Answers: ${answers}.` : ''
+    }`;
   }
 
-  async function createGeocodedIncident(draft) {
-    const { incident, merged } = await createOrMergeGeocodedIncident({
-      type: draft.type,
-      lat: draft.lat,
-      lng: draft.lng,
-      landmarkText: draft.landmarkText,
-      callerId,
-      safetyWarned: session.safetyWarned,
-    });
-    if (!merged) {
-      await createTicketsForIncident(incident);
+  function nextStepsText() {
+    if (lang === 'te') {
+      return 'మీ రిపోర్ట్ నమోదు అయింది, శాఖలకు టికెట్లు సృష్టించాము.';
     }
-    const reply = merged
-      ? mergedReply(lang, {
-          landmarkName: draft.landmarkText,
-          type: draft.type,
-          households: incident.households,
-          etaMinutes: incident.etaMinutes,
-        })
-      : createdReply(lang, {
-          landmarkName: draft.landmarkText,
-          type: draft.type,
-          etaMinutes: incident.etaMinutes,
-        });
-    emitUpdate(incident._id);
-    return { reply, incidentId: incident._id };
+    return 'Mee report register ayindi, departments ki tickets create chesamu.';
   }
 
-  async function createNeedsReview(draft) {
-    const exactWords = draft.originalText || draft.landmarkText || text;
-    const { incident } = await createNeedsReviewIncident({
-      type: draft.type,
-      landmarkText: exactWords,
-      callerId,
-      safetyWarned: session.safetyWarned,
-    });
-    await createTicketsForIncident(incident);
-    const reply = needsReviewCreatedReply(lang, {
-      landmarkText: exactWords,
-      etaMinutes: incident.etaMinutes,
-    });
-    emitUpdate(incident._id);
-    return { reply, incidentId: incident._id };
-  }
+  async function triageReply(context) {
+    const advice = hazardNow
+      ? URGENT_DANGER_WARNING[lang] || URGENT_DANGER_WARNING.tenglish
+      : getSafetyAdvice(context.type, lang);
 
-  // Resolve a place for a known incident type: seeded landmarks first, then
-  // Nominatim geocoding, then ask once for a nearby landmark.
-  async function handlePlaceForType(type, landmarkText, originalText) {
-    let match = await resolveLandmark(landmarkText);
-    if (match.status === 'none' && originalText && originalText !== landmarkText) {
-      // The LLM may extract a paraphrased place; retry with the caller's text.
-      match = await resolveLandmark(originalText);
+    let geminiText = '';
+    try {
+      geminiText = await generateTriageReply({
+        llmClient,
+        history: history(),
+        text,
+        context: { ...context, lang, safetyAdvice: advice },
+      });
+    } catch (err) {
+      console.error('Triage reply error, using fallback:', err.message);
     }
 
-    if (match.status === 'matched') {
-      session.draft = seededDraft(type, match.landmark, originalText);
-      return confirmLandmarkReply(lang, {
-        landmarkName: match.landmark.name,
+    if (!geminiText) {
+      if (context.stage === 'confirm') {
+        const ask =
+          lang === 'te'
+            ? 'ఇది సరైనదేనా? (అవును / కాదు)'
+            : 'Idi correct ena? (Avunu / Ledu)';
+        geminiText = `${context.summary} ${ask}`;
+      } else if (context.stage === 'danger_summary') {
+        geminiText = `${context.summary} ${context.nextSteps}`;
+      } else if (context.stage === 'confirm_retry') {
+        geminiText =
+          lang === 'te'
+            ? 'దయచేసి అవును లేదా కాదు చెప్పండి.'
+            : 'Dayachesi avunu leda ledu cheppandi.';
+      } else {
+        const locationName = session.draft?.landmarkText
+          ? `${session.draft.landmarkText} — `
+          : '';
+        geminiText = `${locationName}${context.nextQuestion || ''}`;
+      }
+    }
+
+    const clean = (geminiText || '').trim();
+    if (!clean) return advice;
+    if (clean.includes(advice)) return clean;
+    return `${advice} ${clean}`;
+  }
+
+  async function persistTriageAnswers(incident, type, facts) {
+    if (!incident) return;
+    incident.triageAnswers = factsToAnswerList(type, facts, lang);
+    await incident.save();
+  }
+
+  async function createIncidentFromDraft(type, facts, danger) {
+    const draft = plainDraft(session.draft);
+    const safetyWarned = Boolean(danger || session.safetyWarned);
+    let result;
+
+    if (draft.source === 'geocoded') {
+      result = await createOrMergeGeocodedIncident({
         type,
+        lat: draft.lat,
+        lng: draft.lng,
+        landmarkText: draft.landmarkText,
+        callerId,
+        safetyWarned,
+      });
+    } else {
+      const landmark = draft.landmarkId
+        ? await Landmark.findById(draft.landmarkId)
+        : null;
+      if (!landmark) return null;
+      result = await createOrMergeIncident({
+        type,
+        landmark,
+        callerId,
+        safetyWarned,
       });
     }
 
-    if (match.status === 'ambiguous') {
-      clearDraft(session);
-      const names = match.matches
-        .slice(0, 4)
-        .map((m) => m.name)
-        .join(', ');
-      return ambiguousLandmarkReply(lang, names);
+    const { incident, merged } = result;
+    if (!merged) {
+      await createTicketsForIncident(incident);
     }
-
-    const geo = await safeGeocode(landmarkText);
-    if (geo) {
-      const placeName = geo.name || geo.displayName || landmarkText;
-      session.draft = geocodedDraft(type, placeName, geo, originalText);
-      return geocodedConfirmReply(lang, { placeName });
-    }
-
-    session.draft = nearbyDraft(type, landmarkText, originalText);
-    return askNearbyLandmarkReply(lang);
+    await persistTriageAnswers(incident, type, facts);
+    session.incidentId = incident._id;
+    emitUpdate(incident._id);
+    return { incident, merged, landmarkText: draft.landmarkText };
   }
 
-  // 2. Pending draft confirmation
+  async function startTriage({ type, location, originalText, facts = {}, danger }) {
+    const existing = plainTriage(session.triage);
+    const mergedFacts = { ...(existing.facts || {}) };
+    for (const [factId, answer] of Object.entries(facts)) {
+      if (isValidFact(type, factId) && answer) {
+        mergedFacts[factId] = String(answer);
+      }
+    }
+
+    const dangerFlag = Boolean(
+      danger || existing.danger || isDangerType(type) || hazardNow
+    );
+
+    session.triage = {
+      ...emptyTriage(),
+      type,
+      facts: mergedFacts,
+      danger: dangerFlag,
+      stage: 'collecting',
+    };
+
+    const base = {
+      ...EMPTY_DRAFT,
+      type,
+      landmarkText: location.landmarkText || '',
+      source: location.source,
+      awaiting: 'triage',
+      originalText: originalText || text,
+    };
+    if (location.source === 'geocoded') {
+      base.lat = location.lat;
+      base.lng = location.lng;
+    } else {
+      base.landmarkId = location.landmarkId;
+    }
+    session.draft = base;
+
+    return advanceTriage();
+  }
+
+  async function advanceTriage() {
+    const triage = plainTriage(session.triage);
+    const type = triage.type;
+    const facts = triage.facts || {};
+    const draft = plainDraft(session.draft);
+    const locationKnown = Boolean(locationFromDraft(draft));
+
+    if (triage.danger) {
+      let incidentCreated = Boolean(session.incidentId);
+      if (!session.incidentId && locationKnown) {
+        const created = await createIncidentFromDraft(type, facts, true);
+        incidentCreated = Boolean(created);
+      }
+
+      const next = nextUnknownFact(type, facts, triage.askedFacts);
+      if (next) {
+        triage.lastAskedFact = next.id;
+        triage.askedFacts = [...triage.askedFacts, next.id];
+        triage.questionCount = (triage.questionCount || 0) + 1;
+        session.triage = triage;
+        return triageReply({
+          type,
+          stage: 'question',
+          nextQuestion: next.question[lang] || next.question.tenglish,
+          danger: true,
+          incidentCreated,
+        });
+      }
+
+      const reply = await triageReply({
+        type,
+        stage: 'danger_summary',
+        summary: summaryText(type, facts),
+        nextSteps: nextStepsText(),
+        danger: true,
+        incidentCreated,
+      });
+      resetTriage(session);
+      clearDraft(session);
+      return reply;
+    }
+
+    const goToConfirm = () => {
+      triage.stage = 'confirming';
+      session.triage = triage;
+      session.draft = { ...draft, awaiting: 'summary_confirm' };
+    };
+
+    const next =
+      triage.questionCount < MAX_NON_DANGER_QUESTIONS
+        ? nextUnknownFact(type, facts, triage.askedFacts)
+        : null;
+
+    if (!next) {
+      goToConfirm();
+      return triageReply({
+        type,
+        stage: 'confirm',
+        summary: summaryText(type, facts),
+        danger: false,
+      });
+    }
+
+    triage.lastAskedFact = next.id;
+    triage.askedFacts = [...triage.askedFacts, next.id];
+    triage.questionCount = (triage.questionCount || 0) + 1;
+    session.triage = triage;
+    return triageReply({
+      type,
+      stage: 'question',
+      nextQuestion: next.question[lang] || next.question.tenglish,
+      danger: false,
+    });
+  }
+
+  // 2. Pending confirmation of a geocoded location
   if (session.draft?.type && session.draft?.awaiting === 'confirm') {
     const confirmation = classifyConfirmation(text);
 
     if (confirmation === 'yes') {
       const draft = plainDraft(session.draft);
+      const triage = plainTriage(session.triage);
+      const type = triage.type || draft.type;
+      const location = locationFromDraft(draft);
 
-      if (
-        draft.source === 'geocoded' &&
-        Number.isFinite(draft.lat) &&
-        Number.isFinite(draft.lng)
-      ) {
-        clearDraft(session);
-        const created = await createGeocodedIncident(draft);
-        return replyWith(created.reply, { incidentId: created.incidentId });
-      }
-
-      const landmark = draft.landmarkId
-        ? await Landmark.findById(draft.landmarkId)
-        : null;
-      if (!landmark) {
+      if (!location) {
+        resetTriage(session);
         clearDraft(session);
         return replyWith(landmarkMissingReply(lang));
       }
 
-      clearDraft(session);
-      const created = await createSeededIncident(draft.type, landmark);
-      return replyWith(created.reply, { incidentId: created.incidentId });
+      const reply = await startTriage({
+        type,
+        location,
+        originalText: draft.originalText || text,
+        facts: triage.facts || {},
+        danger: triage.danger || isDangerType(type) || hazardNow,
+      });
+      return replyWith(reply, {
+        incidentId: session.incidentId ? session.incidentId.toString() : null,
+      });
     }
 
     if (confirmation === 'no') {
+      resetTriage(session);
       clearDraft(session);
       return replyWith(deniedLandmarkReply(lang));
     }
 
-    // Not a clear yes/no: let Gemini interpret it as a correction or question
-    // without discarding the pending draft.
-    const history = session.messages.map((m) => ({
-      role: m.role,
-      text: m.text,
-    }));
-
-    const handleCreateIncident = async ({ type, landmarkText }) => {
-      const reply = await handlePlaceForType(type, landmarkText, text);
+    // Not a clear yes/no: let Gemini interpret it as a correction.
+    const triage = plainTriage(session.triage);
+    const existingType = triage.type || session.draft.type;
+    const handleCreateIncident = async ({ type, landmarkText, facts = [] }) => {
+      const reply = await handlePlaceForType(type, landmarkText, text, facts);
       return { skipFollowUp: true, incidentId: null, reply };
     };
 
@@ -405,24 +569,26 @@ export async function processTextTurn({
     try {
       result = await runAgentTurn({
         text,
-        messages: history,
+        messages: history(),
         llmClient,
         onCreateIncident: handleCreateIncident,
       });
     } catch (err) {
       console.error('Agent error, using deterministic fallback:', err.message);
-      const existingType = session.draft.type;
       const match = await resolveLandmark(text);
-      if (match.status === 'matched') {
-        session.draft = seededDraft(existingType, match.landmark, text);
-        result = {
-          reply: confirmLandmarkReply(lang, {
-            landmarkName: match.landmark.name,
-            type: existingType,
-          }),
-          incidentId: null,
-          safety: false,
-        };
+      if (match.status === 'matched' && existingType) {
+        const reply = await startTriage({
+          type: existingType,
+          location: {
+            source: 'seeded',
+            landmarkId: match.landmark._id,
+            landmarkText: match.landmark.name,
+          },
+          originalText: text,
+          facts: triage.facts || {},
+          danger: triage.danger || isDangerType(existingType) || hazardNow,
+        });
+        result = { reply, incidentId: null, safety: false };
       } else if (match.status === 'ambiguous') {
         const names = match.matches
           .slice(0, 4)
@@ -451,16 +617,25 @@ export async function processTextTurn({
   // 3. Waiting for a nearby landmark after geocoding failed (asked only once)
   if (session.draft?.type && session.draft?.awaiting === 'nearby') {
     const draft = plainDraft(session.draft);
+    const triage = plainTriage(session.triage);
+    const type = triage.type || draft.type;
 
     const match = await resolveLandmark(text);
     if (match.status === 'matched') {
-      session.draft = seededDraft(draft.type, match.landmark, draft.originalText);
-      return replyWith(
-        confirmLandmarkReply(lang, {
-          landmarkName: match.landmark.name,
-          type: draft.type,
-        })
-      );
+      const reply = await startTriage({
+        type,
+        location: {
+          source: 'seeded',
+          landmarkId: match.landmark._id,
+          landmarkText: match.landmark.name,
+        },
+        originalText: draft.originalText || text,
+        facts: triage.facts || {},
+        danger: triage.danger || isDangerType(type) || hazardNow,
+      });
+      return replyWith(reply, {
+        incidentId: session.incidentId ? session.incidentId.toString() : null,
+      });
     }
 
     if (match.status === 'ambiguous') {
@@ -474,28 +649,249 @@ export async function processTextTurn({
     const geo = await safeGeocode(text);
     if (geo) {
       const placeName = geo.name || geo.displayName || text;
-      session.draft = geocodedDraft(
-        draft.type,
-        placeName,
-        geo,
-        draft.originalText
-      );
+      session.triage = { ...triage, type };
+      session.draft = {
+        ...EMPTY_DRAFT,
+        type,
+        landmarkText: placeName,
+        lat: geo.lat,
+        lng: geo.lng,
+        source: 'geocoded',
+        awaiting: 'confirm',
+        originalText: draft.originalText || text,
+      };
       return replyWith(geocodedConfirmReply(lang, { placeName }));
     }
 
+    // Both geocoding and the nearby-landmark reply failed: needs_review.
+    const exactWords = draft.originalText || draft.landmarkText || text;
+    const dangerFlag = Boolean(triage.danger || isDangerType(type) || hazardNow);
+    const { incident } = await createNeedsReviewIncident({
+      type,
+      landmarkText: exactWords,
+      callerId,
+      safetyWarned: dangerFlag || session.safetyWarned,
+    });
+    await createTicketsForIncident(incident);
+    await persistTriageAnswers(incident, type, triage.facts || {});
+    session.incidentId = incident._id;
+    emitUpdate(incident._id);
+    resetTriage(session);
     clearDraft(session);
-    const created = await createNeedsReview(draft);
-    return replyWith(created.reply, { incidentId: created.incidentId });
+    const reply = needsReviewCreatedReply(lang, {
+      landmarkText: exactWords,
+      etaMinutes: incident.etaMinutes,
+    });
+    return replyWith(reply, { incidentId: incident._id });
   }
 
-  // 4. Normal agent turn (resolves landmark and requests confirmation before creating)
-  const history = session.messages.map((m) => ({
-    role: m.role,
-    text: m.text,
-  }));
+  // 4. Active triage: caller is answering the last asked triage question
+  if (
+    session.triage?.stage === 'collecting' &&
+    session.triage?.type &&
+    session.draft?.awaiting === 'triage'
+  ) {
+    const triage = plainTriage(session.triage);
+    const facts = { ...triage.facts };
 
-  const handleCreateIncident = async ({ type, landmarkText }) => {
-    const reply = await handlePlaceForType(type, landmarkText, text);
+    if (triage.lastAskedFact && facts[triage.lastAskedFact] === undefined) {
+      facts[triage.lastAskedFact] = text;
+    }
+    triage.facts = facts;
+    if (hazardNow) {
+      triage.danger = true;
+    }
+    session.triage = triage;
+
+    if (session.incidentId) {
+      await persistTriageAnswers(
+        await Incident.findById(session.incidentId),
+        triage.type,
+        facts
+      );
+    }
+
+    const reply = await advanceTriage();
+    return replyWith(reply, {
+      incidentId: session.incidentId ? session.incidentId.toString() : null,
+    });
+  }
+
+  // 5. Final summary confirmation for non-danger triage
+  if (
+    session.triage?.stage === 'confirming' &&
+    session.draft?.awaiting === 'summary_confirm'
+  ) {
+    const confirmation = classifyConfirmation(text);
+    const triage = plainTriage(session.triage);
+
+    if (confirmation === 'yes') {
+      const created = await createIncidentFromDraft(
+        triage.type,
+        triage.facts || {},
+        false
+      );
+      if (!created) {
+        resetTriage(session);
+        clearDraft(session);
+        return replyWith(landmarkMissingReply(lang));
+      }
+      resetTriage(session);
+      clearDraft(session);
+
+      const reply = created.merged
+        ? mergedReply(lang, {
+            landmarkName: created.landmarkText,
+            type: triage.type,
+            households: created.incident.households,
+            etaMinutes: created.incident.etaMinutes,
+          })
+        : createdReply(lang, {
+            landmarkName: created.landmarkText,
+            type: triage.type,
+            etaMinutes: created.incident.etaMinutes,
+          });
+      return replyWith(`${reply} ${nextStepsText()}`, {
+        incidentId: created.incident._id,
+      });
+    }
+
+    if (confirmation === 'no') {
+      resetTriage(session);
+      clearDraft(session);
+      return replyWith(deniedLandmarkReply(lang));
+    }
+
+    // Not a clear yes/no: let Gemini interpret it as a correction.
+    const existingType = triage.type;
+    const handleCreateIncident = async ({ type, landmarkText, facts = [] }) => {
+      const reply = await handlePlaceForType(type, landmarkText, text, facts);
+      return { skipFollowUp: true, incidentId: null, reply };
+    };
+
+    let result;
+    try {
+      result = await runAgentTurn({
+        text,
+        messages: history(),
+        llmClient,
+        onCreateIncident: handleCreateIncident,
+      });
+    } catch (err) {
+      console.error('Agent error, using deterministic fallback:', err.message);
+      const match = await resolveLandmark(text);
+      if (match.status === 'matched' && existingType) {
+        const reply = await startTriage({
+          type: existingType,
+          location: {
+            source: 'seeded',
+            landmarkId: match.landmark._id,
+            landmarkText: match.landmark.name,
+          },
+          originalText: text,
+          facts: triage.facts || {},
+          danger: isDangerType(existingType) || hazardNow,
+        });
+        result = { reply, incidentId: null, safety: false };
+      } else {
+        const reply = await triageReply({
+          type: existingType,
+          stage: 'confirm_retry',
+          summary: summaryText(existingType, triage.facts || {}),
+          danger: false,
+        });
+        result = { reply, incidentId: null, safety: false };
+      }
+    }
+
+    return replyWith(result.reply, {
+      incidentId: session.incidentId ? session.incidentId.toString() : null,
+    });
+  }
+
+  // Shared place resolution for a known type (seeded -> geocode -> nearby)
+  async function handlePlaceForType(type, landmarkText, originalText, facts = []) {
+    const factObj = {};
+    for (const item of facts) {
+      if (isValidFact(type, item.fact)) {
+        factObj[item.fact] = item.answer;
+      }
+    }
+    const priorDanger = Boolean(plainTriage(session.triage).danger);
+
+    let match = await resolveLandmark(landmarkText);
+    if (match.status === 'none' && originalText && originalText !== landmarkText) {
+      match = await resolveLandmark(originalText);
+    }
+
+    if (match.status === 'matched') {
+      return startTriage({
+        type,
+        location: {
+          source: 'seeded',
+          landmarkId: match.landmark._id,
+          landmarkText: match.landmark.name,
+        },
+        originalText,
+        facts: factObj,
+        danger: priorDanger || isDangerType(type) || hazardNow,
+      });
+    }
+
+    if (match.status === 'ambiguous') {
+      resetTriage(session);
+      clearDraft(session);
+      const names = match.matches
+        .slice(0, 4)
+        .map((m) => m.name)
+        .join(', ');
+      return ambiguousLandmarkReply(lang, names);
+    }
+
+    const geo = await safeGeocode(landmarkText);
+    if (geo) {
+      const placeName = geo.name || geo.displayName || landmarkText;
+      session.triage = {
+        ...emptyTriage(),
+        type,
+        facts: factObj,
+        danger: priorDanger || isDangerType(type) || hazardNow,
+      };
+      session.draft = {
+        ...EMPTY_DRAFT,
+        type,
+        landmarkText: placeName,
+        lat: geo.lat,
+        lng: geo.lng,
+        source: 'geocoded',
+        awaiting: 'confirm',
+        originalText,
+      };
+      return geocodedConfirmReply(lang, { placeName });
+    }
+
+    session.triage = {
+      ...emptyTriage(),
+      type,
+      facts: factObj,
+      danger: priorDanger || isDangerType(type) || hazardNow,
+    };
+    session.draft = {
+      ...EMPTY_DRAFT,
+      type,
+      landmarkId: null,
+      landmarkText,
+      source: null,
+      awaiting: 'nearby',
+      nearbyAsked: true,
+      originalText,
+    };
+    return askNearbyLandmarkReply(lang);
+  }
+
+  // 6. Normal agent turn: extract type, location and any stated facts
+  const handleCreateIncident = async ({ type, landmarkText, facts = [] }) => {
+    const reply = await handlePlaceForType(type, landmarkText, text, facts);
     return { skipFollowUp: true, incidentId: null, reply };
   };
 
@@ -503,7 +899,7 @@ export async function processTextTurn({
   try {
     result = await runAgentTurn({
       text,
-      messages: history,
+      messages: history(),
       llmClient,
       onCreateIncident: handleCreateIncident,
     });
@@ -514,7 +910,8 @@ export async function processTextTurn({
       const reply = await handlePlaceForType(
         fallbackType,
         text.slice(0, 120),
-        text
+        text,
+        []
       );
       result = { reply, incidentId: null, safety: false };
     } else {
@@ -526,8 +923,11 @@ export async function processTextTurn({
     }
   }
 
+  const responseIncidentId =
+    result.incidentId ||
+    (session.incidentId ? session.incidentId.toString() : null);
   return replyWith(result.reply, {
-    incidentId: result.incidentId,
+    incidentId: responseIncidentId,
     safety: Boolean(result.safety),
   });
 }

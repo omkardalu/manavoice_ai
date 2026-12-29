@@ -90,7 +90,8 @@ describe('POST /api/voice/turn', () => {
     expect(res.status).toBe(200);
     expect(res.body.transcript).toBe('వైర్ లో స్పార్క్ వస్తుంది');
     expect(res.body.safety).toBe(true);
-    expect(res.body.reply).toBe(SAFETY_WARNING_TE);
+    expect(res.body.reply.startsWith(SAFETY_WARNING_TE)).toBe(true);
+    expect(res.body.reply).toContain('ఎక్కడ');
     expect(res.body.audioBase64).toBe('UklGRg==');
     expect(res.body.audioMimeType).toBe('audio/wav');
   });
@@ -132,15 +133,32 @@ describe('POST /api/voice/turn', () => {
     };
 
     const llmClient = {
-      generateContent: vi.fn().mockResolvedValueOnce({
-        functionCalls: [
-          {
-            name: 'createIncident',
-            args: { type: 'power_outage', landmarkText: 'గాజువాక' },
-          },
-        ],
-        candidates: [],
-      }),
+      generateContent: vi
+        .fn()
+        .mockResolvedValueOnce({
+          functionCalls: [
+            {
+              name: 'createIncident',
+              args: { type: 'power_outage', landmarkText: 'గాజువాక' },
+            },
+          ],
+          candidates: [],
+        })
+        .mockResolvedValueOnce({
+          functionCalls: [],
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [
+                  {
+                    text: 'Gajuwaka Junction — ఒకే ఇంటికా లేదా మొత్తం వీధికా?',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
     };
 
     const app = createApp({ speechService, llmClient });
@@ -174,15 +192,32 @@ describe('POST /api/voice/turn', () => {
       }),
     };
     const llmClient = {
-      generateContent: vi.fn().mockResolvedValueOnce({
-        functionCalls: [
-          {
-            name: 'createIncident',
-            args: { type: 'power_outage', landmarkText: 'Gajuwaka' },
-          },
-        ],
-        candidates: [],
-      }),
+      generateContent: vi
+        .fn()
+        .mockResolvedValueOnce({
+          functionCalls: [
+            {
+              name: 'createIncident',
+              args: { type: 'power_outage', landmarkText: 'Gajuwaka' },
+            },
+          ],
+          candidates: [],
+        })
+        .mockResolvedValueOnce({
+          functionCalls: [],
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [
+                  {
+                    text: 'Gajuwaka Junction — Oke intika leda motham veedhika?',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
     };
 
     const app = createApp({ speechService, llmClient });

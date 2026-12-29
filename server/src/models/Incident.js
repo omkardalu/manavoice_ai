@@ -110,6 +110,17 @@ const incidentSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    triageAnswers: {
+      type: [
+        {
+          _id: false,
+          fact: { type: String, required: true },
+          question: { type: String, default: '' },
+          answer: { type: String, default: '' },
+        },
+      ],
+      default: [],
+    },
   },
   { timestamps: true }
 );

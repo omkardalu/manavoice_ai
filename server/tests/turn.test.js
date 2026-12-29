@@ -6,6 +6,7 @@ import { createApp } from '../src/app.js';
 import { Incident } from '../src/models/Incident.js';
 import { Landmark } from '../src/models/Landmark.js';
 import { Session } from '../src/models/Session.js';
+import { Ticket } from '../src/models/Ticket.js';
 import { seedLandmarks } from '../src/seed.js';
 import { SAFETY_WARNING_TE } from '../src/services/safety.js';
 
@@ -24,6 +25,7 @@ afterEach(async () => {
   await Promise.all([
     Incident.deleteMany({}),
     Session.deleteMany({}),
+    Ticket.deleteMany({}),
     Landmark.deleteMany({}),
   ]);
 });
@@ -35,19 +37,55 @@ afterAll(async () => {
   }
 });
 
-function mockCreateIncidentCall(type, landmarkText) {
+function mockCreateIncidentCall(type, landmarkText, facts = []) {
+  const args = { type, landmarkText, ...(facts.length ? { facts } : {}) };
   return {
-    functionCalls: [{ name: 'createIncident', args: { type, landmarkText } }],
+    functionCalls: [{ name: 'createIncident', args }],
     candidates: [
       {
         content: {
           role: 'model',
-          parts: [{ functionCall: { name: 'createIncident', args: { type, landmarkText } } }],
+          parts: [{ functionCall: { name: 'createIncident', args } }],
         },
       },
     ],
   };
 }
+
+function textReply(text) {
+  return {
+    functionCalls: [],
+    candidates: [{ content: { role: 'model', parts: [{ text }] } }],
+  };
+}
+
+function createLlm(...responses) {
+  const generateContent = vi.fn();
+  for (const response of responses) {
+    if (response instanceof Error) {
+      generateContent.mockRejectedValueOnce(response);
+    } else {
+      generateContent.mockResolvedValueOnce(response);
+    }
+  }
+  return { generateContent };
+}
+
+const noGeocode = async () => null;
+
+async function answerTriage(app, callerId, answers) {
+  for (const answer of answers) {
+    await request(app).post('/api/turn').send({ callerId, text: answer });
+  }
+  return request(app).post('/api/turn').send({ callerId, text: 'avunu' });
+}
+
+const POWER_REPLIES = [
+  textReply('Gajuwaka Junction — Oke intika leda motham veedhika?'),
+  textReply('Eppati nundi current ledu?'),
+  textReply('Spark leda kaalina vaasana unda?'),
+  textReply('Problem: power outage. Idi correct ena? (Avunu / Ledu)'),
+];
 
 describe('POST /api/turn', () => {
   it('returns 400 when callerId or text is missing', async () => {
@@ -58,15 +96,24 @@ describe('POST /api/turn', () => {
     expect(res.body.error).toBeTruthy();
   });
 
-  it('repeats resolved landmark and creates nothing until the caller confirms', async () => {
+  it('asks the first triage question and creates nothing until triage finishes and the caller confirms', async () => {
     const mockGenerateContent = vi
       .fn()
       .mockResolvedValueOnce(
         mockCreateIncidentCall('power_outage', 'Duvvada railway gate pakkana')
+      )
+      .mockResolvedValueOnce(
+        textReply('Duvvada Railway Gate — Oke intika leda motham veedhika?')
+      )
+      .mockResolvedValueOnce(textReply('Eppati nundi current ledu?'))
+      .mockResolvedValueOnce(textReply('Spark leda kaalina vaasana unda?'))
+      .mockResolvedValueOnce(
+        textReply('Problem: power outage at Duvvada Railway Gate. Idi correct ena?')
       );
 
     const app = createApp({
       llmClient: { generateContent: mockGenerateContent },
+      geocoder: noGeocode,
     });
 
     const first = await request(app).post('/api/turn').send({
@@ -80,14 +127,21 @@ describe('POST /api/turn', () => {
     expect(first.body.reply).toContain('Duvvada Railway Gate');
     expect(await Incident.countDocuments()).toBe(0);
 
-    const second = await request(app).post('/api/turn').send({
-      callerId: 'caller-1',
-      text: 'avunu',
-    });
+    let session = await Session.findOne({ callerId: 'caller-1' });
+    expect(session.draft.awaiting).toBe('triage');
+    expect(session.triage.type).toBe('power_outage');
+    expect(session.messages).toHaveLength(2);
+
+    const second = await answerTriage(app, 'caller-1', [
+      'motham street',
+      '1 hour',
+      'ledu',
+    ]);
 
     expect(second.status).toBe(200);
     expect(second.body.safety).toBe(false);
     expect(second.body.incidentId).toBeTruthy();
+    expect(second.body.reply).toMatch(/mock ETA/i);
 
     const incident = await Incident.findById(second.body.incidentId);
     expect(incident).not.toBeNull();
@@ -98,11 +152,13 @@ describe('POST /api/turn', () => {
     expect(incident.ward).toBe('MOCK-WARD-65');
     expect(incident.waterZone).toBe('MOCK-WZ-WEST-01');
     expect(incident.reporters).toContain('caller-1');
+    expect(incident.triageAnswers).toHaveLength(3);
 
-    const session = await Session.findOne({ callerId: 'caller-1' });
-    expect(session.messages).toHaveLength(4);
+    session = await Session.findOne({ callerId: 'caller-1' });
+    expect(session.messages).toHaveLength(10);
     expect(session.incidentId.toString()).toBe(second.body.incidentId);
     expect(session.draft.landmarkId).toBeNull();
+    expect(session.triage.stage).toBeNull();
   });
 
   it('asks a clarifying question for an unknown place and creates no incident', async () => {
@@ -114,7 +170,7 @@ describe('POST /api/turn', () => {
 
     const app = createApp({
       llmClient: { generateContent: mockGenerateContent },
-      geocoder: async () => null,
+      geocoder: noGeocode,
     });
 
     const res = await request(app).post('/api/turn').send({
@@ -135,6 +191,7 @@ describe('POST /api/turn', () => {
 
     const app = createApp({
       llmClient: { generateContent: mockGenerateContent },
+      geocoder: noGeocode,
     });
 
     const res = await request(app).post('/api/turn').send({
@@ -148,52 +205,46 @@ describe('POST /api/turn', () => {
     expect(await Incident.countDocuments()).toBe(0);
   });
 
-  it('clears pending draft when caller denies confirmation', async () => {
-    const mockGenerateContent = vi
-      .fn()
-      .mockResolvedValueOnce(mockCreateIncidentCall('power_outage', 'Gajuwaka'));
-
+  it('clears the pending triage when the caller denies the final confirmation', async () => {
     const app = createApp({
-      llmClient: { generateContent: mockGenerateContent },
+      llmClient: createLlm(
+        mockCreateIncidentCall('power_outage', 'Gajuwaka'),
+        ...POWER_REPLIES
+      ),
+      geocoder: noGeocode,
     });
 
     await request(app).post('/api/turn').send({
       callerId: 'caller-deny',
       text: 'Gajuwaka lo current ledu',
     });
+    await request(app).post('/api/turn').send({ callerId: 'caller-deny', text: 'motham street' });
+    await request(app).post('/api/turn').send({ callerId: 'caller-deny', text: '1 hour' });
+    await request(app).post('/api/turn').send({ callerId: 'caller-deny', text: 'ledu' });
 
-    const second = await request(app).post('/api/turn').send({
+    const deny = await request(app).post('/api/turn').send({
       callerId: 'caller-deny',
       text: 'ledu',
     });
 
-    expect(second.status).toBe(200);
-    expect(second.body.incidentId).toBeNull();
+    expect(deny.status).toBe(200);
+    expect(deny.body.incidentId).toBeNull();
     expect(await Incident.countDocuments()).toBe(0);
 
     const session = await Session.findOne({ callerId: 'caller-deny' });
     expect(session.draft.type).toBeNull();
     expect(session.draft.landmarkId).toBeNull();
+    expect(session.triage.stage).toBeNull();
   });
 
   it('persists conversation messages across turns for the same callerId', async () => {
-    const mockGenerateContent = vi
-      .fn()
-      .mockResolvedValueOnce({
-        functionCalls: [],
-        candidates: [
-          {
-            content: {
-              role: 'model',
-              parts: [{ text: 'Meeru ae area lo unnaru?' }],
-            },
-          },
-        ],
-      })
-      .mockResolvedValueOnce(mockCreateIncidentCall('water_leak', 'MVP Colony'));
-
     const app = createApp({
-      llmClient: { generateContent: mockGenerateContent },
+      llmClient: createLlm(
+        textReply('Meeru ae area lo unnaru?'),
+        mockCreateIncidentCall('water_leak', 'MVP Colony'),
+        textReply('MVP Colony Sector 4 — Leak entha ekkuvaga undi?')
+      ),
+      geocoder: noGeocode,
     });
 
     const first = await request(app).post('/api/turn').send({
@@ -211,15 +262,9 @@ describe('POST /api/turn', () => {
     expect(second.body.incidentId).toBeNull();
     expect(second.body.reply).toContain('MVP Colony Sector 4');
 
-    const third = await request(app).post('/api/turn').send({
-      callerId: 'caller-2',
-      text: 'yes',
-    });
-    expect(third.status).toBe(200);
-    expect(third.body.incidentId).toBeTruthy();
-
     const session = await Session.findOne({ callerId: 'caller-2' });
-    expect(session.messages).toHaveLength(6);
+    expect(session.messages).toHaveLength(4);
+    expect(session.draft.awaiting).toBe('triage');
   });
 
   it('intercepts the first hazard before the LLM and works even if the LLM is down', async () => {
@@ -229,6 +274,7 @@ describe('POST /api/turn', () => {
 
     const app = createApp({
       llmClient: { generateContent: mockGenerateContent },
+      geocoder: noGeocode,
     });
 
     const res = await request(app).post('/api/turn').send({
@@ -237,11 +283,10 @@ describe('POST /api/turn', () => {
     });
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({
-      reply: SAFETY_WARNING_TE,
-      incidentId: null,
-      safety: true,
-    });
+    expect(res.body.safety).toBe(true);
+    expect(res.body.incidentId).toBeNull();
+    expect(res.body.reply.startsWith(SAFETY_WARNING_TE)).toBe(true);
+    expect(res.body.reply).toMatch(/landmark/i);
     expect(mockGenerateContent).not.toHaveBeenCalled();
 
     const session = await Session.findOne({ callerId: 'caller-hazard-1' });
@@ -249,15 +294,17 @@ describe('POST /api/turn', () => {
     expect(session.messages).toHaveLength(2);
   });
 
-  it('marks later confirmed incident critical after a safety warning', async () => {
+  it('creates a critical incident immediately when a hazard report includes the location', async () => {
     const mockGenerateContent = vi
       .fn()
       .mockResolvedValueOnce(
         mockCreateIncidentCall('live_wire_water', 'Duvvada gate')
-      );
+      )
+      .mockResolvedValueOnce(textReply('Duvvada Railway Gate — Evarikaina gayam ayyinda?'));
 
     const app = createApp({
       llmClient: { generateContent: mockGenerateContent },
+      geocoder: noGeocode,
     });
 
     const first = await request(app).post('/api/turn').send({
@@ -265,7 +312,7 @@ describe('POST /api/turn', () => {
       text: 'wire spark avutundi',
     });
     expect(first.body.safety).toBe(true);
-    expect(first.body.reply).toBe(SAFETY_WARNING_TE);
+    expect(first.body.reply.startsWith(SAFETY_WARNING_TE)).toBe(true);
 
     const second = await request(app).post('/api/turn').send({
       callerId: 'caller-hazard-2',
@@ -273,19 +320,14 @@ describe('POST /api/turn', () => {
     });
     expect(second.status).toBe(200);
     expect(second.body.safety).toBe(false);
-    expect(second.body.incidentId).toBeNull();
+    expect(second.body.incidentId).toBeTruthy();
     expect(second.body.reply).toContain('Duvvada Railway Gate');
 
-    const third = await request(app).post('/api/turn').send({
-      callerId: 'caller-hazard-2',
-      text: 'avunu',
-    });
-    expect(third.status).toBe(200);
-    expect(third.body.incidentId).toBeTruthy();
-
-    const incident = await Incident.findById(third.body.incidentId);
+    const incident = await Incident.findById(second.body.incidentId);
+    expect(incident.type).toBe('live_wire_water');
     expect(incident.priority).toBe('critical');
     expect(incident.feederId).toBe('MOCK-FDR-DV01');
+    expect(await Ticket.countDocuments({ incidentId: incident._id })).toBe(3);
   });
 
   it('upgrades an existing session incident to critical on first hazard', async () => {
@@ -301,12 +343,11 @@ describe('POST /api/turn', () => {
       messages: [],
     });
 
-    const mockGenerateContent = vi
-      .fn()
-      .mockRejectedValue(new Error('LLM down'));
-
     const app = createApp({
-      llmClient: { generateContent: mockGenerateContent },
+      llmClient: {
+        generateContent: vi.fn().mockRejectedValue(new Error('LLM down')),
+      },
+      geocoder: noGeocode,
     });
 
     const res = await request(app).post('/api/turn').send({
@@ -316,7 +357,7 @@ describe('POST /api/turn', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.safety).toBe(true);
-    expect(res.body.reply).toBe(SAFETY_WARNING_TE);
+    expect(res.body.reply.startsWith(SAFETY_WARNING_TE)).toBe(true);
     expect(res.body.incidentId).toBe(existing._id.toString());
 
     const updated = await Incident.findById(existing._id);
@@ -324,53 +365,52 @@ describe('POST /api/turn', () => {
   });
 
   it('merges a second caller into the active incident and still warns on hazard', async () => {
-    const mockGenerateContent = vi
-      .fn()
-      .mockResolvedValueOnce(
-        mockCreateIncidentCall('power_outage', 'Gajuwaka junction')
-      )
-      .mockResolvedValueOnce(
-        mockCreateIncidentCall('power_outage', 'Gajuwaka')
-      );
-
     const app = createApp({
-      llmClient: { generateContent: mockGenerateContent },
+      llmClient: createLlm(
+        mockCreateIncidentCall('power_outage', 'Gajuwaka junction'),
+        ...POWER_REPLIES,
+        mockCreateIncidentCall('power_outage', 'Gajuwaka'),
+        ...POWER_REPLIES
+      ),
+      geocoder: noGeocode,
     });
 
-    // Caller 1 creates incident
+    // Caller 1 completes triage and creates the incident
     await request(app).post('/api/turn').send({
       callerId: 'merge-c1',
       text: 'Gajuwaka junction lo current ledu',
     });
-    const c1Confirm = await request(app).post('/api/turn').send({
-      callerId: 'merge-c1',
-      text: 'yes',
-    });
+    const c1Confirm = await answerTriage(app, 'merge-c1', [
+      'motham street',
+      '1 hour',
+      'ledu',
+    ]);
     expect(c1Confirm.body.reply).toMatch(/mock ETA/i);
     expect(c1Confirm.body.reply).toContain('90');
 
-    // Caller 2 merges into same incident
+    // Caller 2 completes triage and merges into the same incident
     await request(app).post('/api/turn').send({
       callerId: 'merge-c2',
       text: 'Gajuwaka lo current ledu',
     });
-    const c2Confirm = await request(app).post('/api/turn').send({
-      callerId: 'merge-c2',
-      text: 'avunu',
-    });
+    const c2Confirm = await answerTriage(app, 'merge-c2', [
+      'motham street',
+      '1 hour',
+      'ledu',
+    ]);
     expect(c2Confirm.body.incidentId).toBe(c1Confirm.body.incidentId);
 
     const merged = await Incident.findById(c1Confirm.body.incidentId);
     expect(merged.households).toBe(2);
     expect(merged.reporters).toEqual(['merge-c1', 'merge-c2']);
 
-    // Merged caller sending a hazard still gets safety warning
+    // Merged caller sending a hazard still gets the warning and raises priority
     const hazard = await request(app).post('/api/turn').send({
       callerId: 'merge-c2',
       text: 'wire spark avutundi',
     });
     expect(hazard.body.safety).toBe(true);
-    expect(hazard.body.reply).toBe(SAFETY_WARNING_TE);
+    expect(hazard.body.reply.startsWith(SAFETY_WARNING_TE)).toBe(true);
 
     const upgraded = await Incident.findById(c1Confirm.body.incidentId);
     expect(upgraded.priority).toBe('critical');
@@ -378,12 +418,11 @@ describe('POST /api/turn', () => {
   });
 
   it('falls back to deterministic triage when the LLM is down', async () => {
-    const mockGenerateContent = vi
-      .fn()
-      .mockRejectedValue(new Error('LLM unavailable'));
-
     const app = createApp({
-      llmClient: { generateContent: mockGenerateContent },
+      llmClient: {
+        generateContent: vi.fn().mockRejectedValue(new Error('LLM unavailable')),
+      },
+      geocoder: noGeocode,
     });
 
     const first = await request(app).post('/api/turn').send({
@@ -395,18 +434,21 @@ describe('POST /api/turn', () => {
     expect(first.body.safety).toBe(false);
     expect(first.body.incidentId).toBeNull();
     expect(first.body.reply).toContain('Gajuwaka Junction');
+    expect(first.body.reply).toMatch(/Oke intika/);
     expect(await Incident.countDocuments()).toBe(0);
 
-    const second = await request(app).post('/api/turn').send({
-      callerId: 'fallback-c1',
-      text: 'avunu',
-    });
+    const second = await answerTriage(app, 'fallback-c1', [
+      'motham street',
+      '1 hour',
+      'ledu',
+    ]);
 
     expect(second.status).toBe(200);
     expect(second.body.incidentId).toBeTruthy();
     const incident = await Incident.findById(second.body.incidentId);
     expect(incident.type).toBe('power_outage');
     expect(incident.landmarkText).toBe('Gajuwaka Junction');
+    expect(incident.triageAnswers).toHaveLength(3);
   });
 
   it('asks for the area in the deterministic fallback when the landmark is missing', async () => {
@@ -414,7 +456,7 @@ describe('POST /api/turn', () => {
       llmClient: {
         generateContent: vi.fn().mockRejectedValue(new Error('LLM unavailable')),
       },
-      geocoder: async () => null,
+      geocoder: noGeocode,
     });
 
     const res = await request(app).post('/api/turn').send({
@@ -432,6 +474,7 @@ describe('POST /api/turn', () => {
       llmClient: {
         generateContent: vi.fn().mockRejectedValue(new Error('LLM unavailable')),
       },
+      geocoder: noGeocode,
     });
 
     const res = await request(app).post('/api/turn').send({
@@ -446,14 +489,15 @@ describe('POST /api/turn', () => {
   });
 
   it('replies in Telugu script when the caller writes Telugu', async () => {
-    const mockGenerateContent = vi
-      .fn()
-      .mockResolvedValueOnce(
-        mockCreateIncidentCall('power_outage', 'గాజువాక')
-      );
-
     const app = createApp({
-      llmClient: { generateContent: mockGenerateContent },
+      llmClient: createLlm(
+        mockCreateIncidentCall('power_outage', 'గాజువాక'),
+        textReply('Gajuwaka Junction — ఒకే ఇంటికా లేదా మొత్తం వీధికా?'),
+        textReply('ఎప్పటి నుండి కరెంట్ లేదు?'),
+        textReply('స్పార్క్ లేదా కాలిన వాసన ఉందా?'),
+        textReply('సమస్య: కరెంట్ లేకపోవడం. Idi correct ena? (అవును / కాదు)')
+      ),
+      geocoder: noGeocode,
     });
 
     const first = await request(app).post('/api/turn').send({
@@ -464,11 +508,14 @@ describe('POST /api/turn', () => {
     expect(first.status).toBe(200);
     expect(first.body.incidentId).toBeNull();
     expect(first.body.reply).toContain('Gajuwaka Junction');
-    expect(first.body.reply).toMatch(/సరైనదేనా/);
+    expect(first.body.reply).toMatch(/ఒకే ఇంటికా/);
 
-    const session = await Session.findOne({ callerId: 'telugu-c1' });
+    let session = await Session.findOne({ callerId: 'telugu-c1' });
     expect(session.language).toBe('te');
 
+    await request(app).post('/api/turn').send({ callerId: 'telugu-c1', text: 'మొత్తం వీధి' });
+    await request(app).post('/api/turn').send({ callerId: 'telugu-c1', text: '2 గంటలు' });
+    await request(app).post('/api/turn').send({ callerId: 'telugu-c1', text: 'లేదు' });
     const second = await request(app).post('/api/turn').send({
       callerId: 'telugu-c1',
       text: 'అవును',
@@ -484,10 +531,14 @@ describe('POST /api/turn', () => {
       .fn()
       .mockResolvedValueOnce(
         mockCreateIncidentCall('power_outage', 'Atlantis Underwater Mall')
+      )
+      .mockResolvedValueOnce(
+        textReply('Duvvada Railway Gate — Oke intika leda motham veedhika?')
       );
 
     const app = createApp({
       llmClient: { generateContent: mockGenerateContent },
+      geocoder: noGeocode,
     });
 
     const res = await request(app).post('/api/turn').send({

@@ -469,6 +469,25 @@ export default function Dashboard() {
                 </div>
               )}
 
+              {incident.triageAnswers && incident.triageAnswers.length > 0 && (
+                <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <p className="text-xs font-medium text-slate-500">
+                    Triage answers
+                  </p>
+                  <ul className="mt-1.5 space-y-1">
+                    {incident.triageAnswers.map((entry, idx) => (
+                      <li
+                        key={`${entry.fact}-${idx}`}
+                        className="text-xs text-slate-700"
+                      >
+                        <span className="text-slate-500">{entry.question}</span>{' '}
+                        <span className="font-medium">{entry.answer}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               {incident.verifications && incident.verifications.length > 0 && (
                 <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <p className="text-xs font-medium text-slate-500">

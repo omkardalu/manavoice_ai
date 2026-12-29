@@ -87,13 +87,15 @@ describe('GET /api/incidents and incident:updated emitter', () => {
   it('emits incident:updated on incident creation and ticket completion', async () => {
     const onIncidentUpdated = vi.fn();
     const mockGenerateContent = vi.fn().mockResolvedValueOnce({
-      functionCalls: [
+      functionCalls: [],
+      candidates: [
         {
-          name: 'createIncident',
-          args: { type: 'power_outage', landmarkText: 'Gajuwaka' },
+          content: {
+            role: 'model',
+            parts: [{ text: 'Duvvada Railway Gate — Akkada janam unnara?' }],
+          },
         },
       ],
-      candidates: [],
     });
 
     const app = createApp({
@@ -101,16 +103,13 @@ describe('GET /api/incidents and incident:updated emitter', () => {
       onIncidentUpdated,
     });
 
-    await request(app).post('/api/turn').send({
-      callerId: 'emit-c1',
-      text: 'Gajuwaka lo current ledu',
-    });
     const confirm = await request(app).post('/api/turn').send({
       callerId: 'emit-c1',
-      text: 'avunu',
+      text: 'Duvvada railway gate pakkana live wire water lo padindi',
     });
 
     expect(confirm.status).toBe(200);
+    expect(confirm.body.incidentId).toBeTruthy();
     expect(onIncidentUpdated).toHaveBeenCalledTimes(1);
     expect(onIncidentUpdated.mock.calls[0][0].incidentId).toBe(
       confirm.body.incidentId

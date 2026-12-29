@@ -105,9 +105,10 @@
 - [x] 11.2 Expand Visakhapatnam landmark seed list with English, Tenglish and Telugu aliases
 - [x] 11.3 Agent robustness: retry landmark lookup on the full caller text and prompt guidance
 - [x] 11.4 Unknown places: Nominatim geocoding (Visakhapatnam, rate-limited, cached), nearby-landmark retry, needs_review fallback, geocoded 200 m dedup, Gemini-interpreted corrections, dashboard landmark assignment
+- [x] 11.5 Real triage conversation: per-type fact tracking, max 3 questions (non-danger), fixed reviewed safety advice (Telugu/Tenglish), danger tickets created as soon as location is known, new danger re-warns and raises priority, summary + single confirmation, answers saved on incident and shown on dashboard
 
-- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 18 files, 99 tests passed; `npm --prefix client run build` -> succeeded; live `geocodePlace('Kambalakonda')` -> returned Visakhapatnam coordinates 17.779, 83.340)
-- [ ] My check: pending
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 19 files, 106 tests passed; `npm --prefix client run build` -> succeeded)
+- [ ] My check: pending (awaiting review of safety text)
 
 ## Stage 12: Extensions
 - [ ] 12.1 STOP and ask before starting (real phone calls / streaming audio)

@@ -95,7 +95,13 @@ describe('Stage 11.4 unknown locations through POST /api/turn', () => {
       displayName: 'Kambalakonda, Visakhapatnam, India',
     });
     const app = createApp({
-      llmClient: createLlm(toolCall('power_outage', 'Kambalakonda')),
+      llmClient: createLlm(
+        toolCall('power_outage', 'Kambalakonda'),
+        textReply('Kambalakonda — Oke intika leda motham veedhika?'),
+        textReply('Eppati nundi current ledu?'),
+        textReply('Spark leda kaalina vaasana unda?'),
+        textReply('Problem: power outage at Kambalakonda. Idi correct ena?')
+      ),
       geocoder,
     });
 
@@ -116,6 +122,27 @@ describe('Stage 11.4 unknown locations through POST /api/turn', () => {
     expect(session.draft.lat).toBe(17.74);
     expect(session.draft.lng).toBe(83.31);
 
+    const geoConfirm = await request(app).post('/api/turn').send({
+      callerId: 'geo-1',
+      text: 'avunu',
+    });
+    expect(geoConfirm.status).toBe(200);
+    expect(geoConfirm.body.incidentId).toBeNull();
+    expect(geoConfirm.body.reply).toContain('Oke intika');
+
+    const afterGeo = await Session.findOne({ callerId: 'geo-1' });
+    expect(afterGeo.draft.awaiting).toBe('triage');
+    expect(afterGeo.draft.source).toBe('geocoded');
+    expect(await Incident.countDocuments()).toBe(0);
+
+    await request(app).post('/api/turn').send({ callerId: 'geo-1', text: 'motham street' });
+    await request(app).post('/api/turn').send({ callerId: 'geo-1', text: '2 hours' });
+    const summaryTurn = await request(app).post('/api/turn').send({
+      callerId: 'geo-1',
+      text: 'ledu',
+    });
+    expect(summaryTurn.body.reply).toContain('Idi correct ena?');
+
     const second = await request(app).post('/api/turn').send({
       callerId: 'geo-1',
       text: 'avunu',
@@ -133,6 +160,7 @@ describe('Stage 11.4 unknown locations through POST /api/turn', () => {
     expect(incident.landmarkId).toBeNull();
     expect(incident.feederId).toBeNull();
     expect(incident.reporters).toEqual(['geo-1']);
+    expect(incident.triageAnswers).toHaveLength(3);
 
     const tickets = await Ticket.find({ incidentId: incident._id });
     expect(tickets).toHaveLength(1);
@@ -191,7 +219,13 @@ describe('Stage 11.4 unknown locations through POST /api/turn', () => {
 
   it('uses a nearby landmark reply after geocoding fails to resolve the incident', async () => {
     const app = createApp({
-      llmClient: createLlm(toolCall('water_leak', 'Nowhere Nagar')),
+      llmClient: createLlm(
+        toolCall('water_leak', 'Nowhere Nagar'),
+        textReply('Simhachalam — Leak entha ekkuvaga undi?'),
+        textReply('Idi sthambham leda wire daggara unda?'),
+        textReply('Taage neeru murikiga unda?'),
+        textReply('Problem: water leak at Simhachalam. Idi correct ena?')
+      ),
       geocoder: noGeocode(),
     });
 
@@ -207,12 +241,17 @@ describe('Stage 11.4 unknown locations through POST /api/turn', () => {
     expect(second.status).toBe(200);
     expect(second.body.incidentId).toBeNull();
     expect(second.body.reply).toContain('Simhachalam');
+    expect(second.body.reply).toContain('Leak entha');
 
+    const simhachalam = await Landmark.findOne({ name: 'Simhachalam' });
     const session = await Session.findOne({ callerId: 'nearby-1' });
-    expect(session.draft.awaiting).toBe('confirm');
+    expect(session.draft.awaiting).toBe('triage');
     expect(session.draft.source).toBe('seeded');
-    expect(session.draft.landmarkId).toBeTruthy();
+    expect(session.draft.landmarkId.toString()).toBe(simhachalam._id.toString());
 
+    await request(app).post('/api/turn').send({ callerId: 'nearby-1', text: 'chala ekkuva' });
+    await request(app).post('/api/turn').send({ callerId: 'nearby-1', text: 'ledu' });
+    await request(app).post('/api/turn').send({ callerId: 'nearby-1', text: 'avunu' });
     const third = await request(app).post('/api/turn').send({
       callerId: 'nearby-1',
       text: 'avunu',
@@ -224,6 +263,7 @@ describe('Stage 11.4 unknown locations through POST /api/turn', () => {
     expect(incident.landmarkText).toBe('Simhachalam');
     expect(incident.feederId).toBe('MOCK-FDR-SH16');
     expect(incident.locationStatus).toBe('resolved');
+    expect(incident.triageAnswers).toHaveLength(3);
   });
 
   it('dedups geocoded incidents of the same type within 200 m and keeps farther ones separate', async () => {
@@ -235,8 +275,20 @@ describe('Stage 11.4 unknown locations through POST /api/turn', () => {
     const geocoder = vi.fn().mockImplementation(async (q) => spots[q] || null);
     const llmClient = createLlm(
       toolCall('power_outage', 'Spot A'),
+      textReply('Spot A — Oke intika leda motham veedhika?'),
+      textReply('Eppati nundi current ledu?'),
+      textReply('Spark leda kaalina vaasana unda?'),
+      textReply('Idi correct ena? (Avunu / Ledu)'),
       toolCall('power_outage', 'Spot B'),
-      toolCall('power_outage', 'Spot C')
+      textReply('Spot B — Oke intika leda motham veedhika?'),
+      textReply('Eppati nundi current ledu?'),
+      textReply('Spark leda kaalina vaasana unda?'),
+      textReply('Idi correct ena? (Avunu / Ledu)'),
+      toolCall('power_outage', 'Spot C'),
+      textReply('Spot C — Oke intika leda motham veedhika?'),
+      textReply('Eppati nundi current ledu?'),
+      textReply('Spark leda kaalina vaasana unda?'),
+      textReply('Idi correct ena? (Avunu / Ledu)')
     );
     const app = createApp({ llmClient, geocoder });
 
@@ -245,6 +297,10 @@ describe('Stage 11.4 unknown locations through POST /api/turn', () => {
         callerId,
         text: `${place} lo current ledu`,
       });
+      await request(app).post('/api/turn').send({ callerId, text: 'avunu' });
+      await request(app).post('/api/turn').send({ callerId, text: 'motham street' });
+      await request(app).post('/api/turn').send({ callerId, text: '1 hour' });
+      await request(app).post('/api/turn').send({ callerId, text: 'ledu' });
       const confirm = await request(app).post('/api/turn').send({
         callerId,
         text: 'avunu',
@@ -296,19 +352,25 @@ describe('Stage 11.4 unknown locations through POST /api/turn', () => {
   });
 
   it('lets Gemini interpret an unclear confirmation as a location correction', async () => {
+    const geocoder = vi.fn().mockResolvedValue({
+      lat: 17.74,
+      lng: 83.31,
+      name: 'Kambalakonda',
+    });
     const app = createApp({
       llmClient: createLlm(
-        toolCall('power_outage', 'Gajuwaka'),
-        toolCall('power_outage', 'Simhachalam')
+        toolCall('power_outage', 'Kambalakonda'),
+        toolCall('power_outage', 'Simhachalam'),
+        textReply('Simhachalam — Oke intika leda motham veedhika?')
       ),
-      geocoder: noGeocode(),
+      geocoder,
     });
 
     const first = await request(app).post('/api/turn').send({
       callerId: 'correct-1',
-      text: 'Gajuwaka lo current ledu',
+      text: 'Kambalakonda lo current ledu',
     });
-    expect(first.body.reply).toContain('Gajuwaka Junction');
+    expect(first.body.reply).toContain('Kambalakonda');
 
     const second = await request(app).post('/api/turn').send({
       callerId: 'correct-1',
@@ -320,31 +382,30 @@ describe('Stage 11.4 unknown locations through POST /api/turn', () => {
 
     const simhachalam = await Landmark.findOne({ name: 'Simhachalam' });
     const session = await Session.findOne({ callerId: 'correct-1' });
-    expect(session.draft.awaiting).toBe('confirm');
+    expect(session.draft.awaiting).toBe('triage');
     expect(session.draft.landmarkId.toString()).toBe(simhachalam._id.toString());
-
-    const third = await request(app).post('/api/turn').send({
-      callerId: 'correct-1',
-      text: 'avunu',
-    });
-    expect(third.body.incidentId).toBeTruthy();
-    const incident = await Incident.findById(third.body.incidentId);
-    expect(incident.landmarkText).toBe('Simhachalam');
-    expect(incident.feederId).toBe('MOCK-FDR-SH16');
+    expect(session.triage.type).toBe('power_outage');
+    expect(await Incident.countDocuments()).toBe(0);
   });
 
   it('keeps the pending draft when Gemini replies with a question to an unclear confirmation', async () => {
+    const geocoder = vi.fn().mockResolvedValue({
+      lat: 17.74,
+      lng: 83.31,
+      name: 'Kambalakonda',
+    });
     const app = createApp({
       llmClient: createLlm(
-        toolCall('power_outage', 'Gajuwaka'),
-        textReply('Meeru Gajuwaka ani chepparu, correct aa?')
+        toolCall('power_outage', 'Kambalakonda'),
+        textReply('Meeru Kambalakonda ani chepparu, correct aa?'),
+        textReply('Oke intika leda motham veedhika?')
       ),
-      geocoder: noGeocode(),
+      geocoder,
     });
 
     await request(app).post('/api/turn').send({
       callerId: 'correct-2',
-      text: 'Gajuwaka lo current ledu',
+      text: 'Kambalakonda lo current ledu',
     });
 
     const second = await request(app).post('/api/turn').send({
@@ -352,32 +413,40 @@ describe('Stage 11.4 unknown locations through POST /api/turn', () => {
       text: 'hmm enti',
     });
     expect(second.status).toBe(200);
-    expect(second.body.reply).toContain('Gajuwaka');
+    expect(second.body.reply).toContain('Kambalakonda');
 
-    const session = await Session.findOne({ callerId: 'correct-2' });
+    let session = await Session.findOne({ callerId: 'correct-2' });
     expect(session.draft.awaiting).toBe('confirm');
-    expect(session.draft.landmarkId).toBeTruthy();
+    expect(session.draft.source).toBe('geocoded');
+    expect(session.draft.landmarkText).toBe('Kambalakonda');
 
     const third = await request(app).post('/api/turn').send({
       callerId: 'correct-2',
       text: 'avunu',
     });
-    const incident = await Incident.findById(third.body.incidentId);
-    expect(incident.landmarkText).toBe('Gajuwaka Junction');
+    expect(third.body.incidentId).toBeNull();
+    expect(third.body.reply).toContain('Oke intika');
+    session = await Session.findOne({ callerId: 'correct-2' });
+    expect(session.draft.awaiting).toBe('triage');
   });
 
   it('corrects the draft deterministically when Gemini is down', async () => {
+    const geocoder = vi.fn().mockResolvedValue({
+      lat: 17.74,
+      lng: 83.31,
+      name: 'Kambalakonda',
+    });
     const app = createApp({
       llmClient: createLlm(
-        toolCall('power_outage', 'Gajuwaka'),
+        toolCall('power_outage', 'Kambalakonda'),
         new Error('LLM down')
       ),
-      geocoder: noGeocode(),
+      geocoder,
     });
 
     await request(app).post('/api/turn').send({
       callerId: 'correct-3',
-      text: 'Gajuwaka lo current ledu',
+      text: 'Kambalakonda lo current ledu',
     });
 
     const second = await request(app).post('/api/turn').send({
@@ -388,7 +457,8 @@ describe('Stage 11.4 unknown locations through POST /api/turn', () => {
     expect(second.body.reply).toContain('Simhachalam');
 
     const session = await Session.findOne({ callerId: 'correct-3' });
-    expect(session.draft.awaiting).toBe('confirm');
+    expect(session.draft.awaiting).toBe('triage');
+    expect(session.draft.landmarkText).toBe('Simhachalam');
   });
 
   it('lists landmarks and lets the dashboard assign a landmark to a needs_review incident', async () => {
