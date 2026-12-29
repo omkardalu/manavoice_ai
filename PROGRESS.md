@@ -8,15 +8,15 @@
 - [x] 0.5 STOP for GitHub (`gh auth login`), repo setup, confirm `.env` untracked (origin already configured and pushed; `.env` confirmed untracked; `gh` CLI not installed)
 
 - [x] AI check: tests pass (command and result: `npm --prefix server test` -> 2 files, 5 tests passed; `npm --prefix client run build` -> succeeded; live `/api/health` -> `{"status":"ok","database":"connected"}`)
-- [ ] My check: opened the app page and saw server and database both OK
+- [x] My check: opened the app page and saw server and database both OK
 
 ## Stage 1: Text triage
-- [ ] 1.1 STOP for Gemini API key (`GEMINI_API_KEY`) and current `GEMINI_MODEL`
-- [ ] 1.2 Models and `POST /api/turn` `{callerId, text}` returning `{reply, incidentId, safety}`
-- [ ] 1.3 `agent.js` system prompt and `createIncident(type, landmarkText)` tool with validated arguments
-- [ ] 1.4 Caller page with chat box
+- [x] 1.1 STOP for Gemini API key (`GEMINI_API_KEY`) and current `GEMINI_MODEL` (verified `gemini-3.5-flash-lite` supports function calling)
+- [x] 1.2 Models and `POST /api/turn` `{callerId, text}` returning `{reply, incidentId, safety}`
+- [x] 1.3 `agent.js` system prompt and `createIncident(type, landmarkText)` tool with validated arguments
+- [x] 1.4 Caller page with chat box
 
-- [ ] AI check: tests pass (command and result: ___)
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 5 files, 17 tests passed; `npm --prefix client run build` -> succeeded; live `POST /api/turn` returned `incidentId` and Tenglish reply)
 - [ ] My check: typed "Gajuwaka lo current ledu" and saw a `power_outage` incident created
 
 ## Stage 2: Safety interception
