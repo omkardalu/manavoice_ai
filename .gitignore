@@ -1,0 +1,66 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Environment variables & API keys (OpenAI, Anthropic, ElevenLabs, Whisper, etc.)
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+*.pem
+*.key
+
+# React / Vite / Bundler builds
+dist/
+build/
+.vite/
+.cache/
+
+# Tailwind CSS (if using standalone CLI output)
+# dist/output.css
+
+# Local LLM & Voice Model weights / checkpoints (prevents huge Git pushes)
+models/
+weights/
+checkpoints/
+*.bin
+*.gguf
+*.ggml
+*.onnx
+*.pt
+*.pth
+*.safetensors
+*.ckpt
+*.h5
+
+# Audio files & Voice processing temp/uploads
+uploads/
+temp_audio/
+recordings/
+*.wav
+*.mp3
+*.ogg
+*.flac
+*.m4a
+*.webm
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Testing & Coverage
+coverage/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
