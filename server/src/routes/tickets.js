@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { completeTicket } from '../services/dispatch.js';
 
-export function createTicketsRouter() {
+export function createTicketsRouter({ onIncidentUpdated } = {}) {
   const router = Router();
 
   router.post('/:id/done', async (req, res) => {
@@ -9,6 +9,10 @@ export function createTicketsRouter() {
       const result = await completeTicket(req.params.id);
       if (!result.ok) {
         return res.status(result.status).json({ error: result.error });
+      }
+
+      if (typeof onIncidentUpdated === 'function' && result.incident?._id) {
+        onIncidentUpdated({ incidentId: result.incident._id.toString() });
       }
 
       return res.json({

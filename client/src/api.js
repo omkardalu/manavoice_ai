@@ -22,3 +22,23 @@ export async function sendTurn({ callerId, text }) {
   }
   return data;
 }
+
+export async function getIncidents() {
+  const res = await fetch(`${API_URL}/api/incidents`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Failed to load incidents (${res.status})`);
+  }
+  return data.incidents || [];
+}
+
+export async function markTicketDone(ticketId) {
+  const res = await fetch(`${API_URL}/api/tickets/${ticketId}/done`, {
+    method: 'POST',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Failed to update ticket (${res.status})`);
+  }
+  return data;
+}

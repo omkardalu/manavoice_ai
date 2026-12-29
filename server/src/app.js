@@ -2,10 +2,15 @@ import express from 'express';
 import cors from 'cors';
 import { config } from './config.js';
 import { getDbStatus as defaultGetDbStatus } from './db.js';
+import { createIncidentsRouter } from './routes/incidents.js';
 import { createTurnRouter } from './routes/turn.js';
 import { createTicketsRouter } from './routes/tickets.js';
 
-export function createApp({ getDbStatus = defaultGetDbStatus, llmClient } = {}) {
+export function createApp({
+  getDbStatus = defaultGetDbStatus,
+  llmClient,
+  onIncidentUpdated,
+} = {}) {
   const app = express();
 
   app.use(
@@ -22,8 +27,9 @@ export function createApp({ getDbStatus = defaultGetDbStatus, llmClient } = {}) 
     });
   });
 
-  app.use('/api/turn', createTurnRouter({ llmClient }));
-  app.use('/api/tickets', createTicketsRouter());
+  app.use('/api/turn', createTurnRouter({ llmClient, onIncidentUpdated }));
+  app.use('/api/incidents', createIncidentsRouter());
+  app.use('/api/tickets', createTicketsRouter({ onIncidentUpdated }));
 
   return app;
 }
