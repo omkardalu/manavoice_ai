@@ -3,11 +3,11 @@
 ## Stage 0: Setup
 - [x] 0.1 Create layout, `.gitignore`, and `PROGRESS.md`
 - [x] 0.2 Express app with `GET /api/health` and Vite React app with Tailwind displaying health
-- [ ] 0.3 STOP for MongoDB Atlas connection string (`MONGODB_URI`)
-- [ ] 0.4 Connect in `db.js`; health reports database status
-- [ ] 0.5 STOP for GitHub (`gh auth login`), repo setup, confirm `.env` untracked
+- [x] 0.3 STOP for MongoDB Atlas connection string (`MONGODB_URI`)
+- [x] 0.4 Connect in `db.js`; health reports database status
+- [x] 0.5 STOP for GitHub (`gh auth login`), repo setup, confirm `.env` untracked (origin already configured and pushed; `.env` confirmed untracked; `gh` CLI not installed)
 
-- [ ] AI check: tests pass (command and result: ___)
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 2 files, 5 tests passed; `npm --prefix client run build` -> succeeded; live `/api/health` -> `{"status":"ok","database":"connected"}`)
 - [ ] My check: opened the app page and saw server and database both OK
 
 ## Stage 1: Text triage

@@ -1,6 +1,22 @@
 import { useEffect, useState } from 'react';
 import { getHealth } from './api.js';
 
+function StatusBadge({ ok, label, loading }) {
+  if (loading) {
+    return <span className="text-xs text-slate-400">Checking...</span>;
+  }
+
+  return (
+    <span
+      className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+        ok ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'
+      }`}
+    >
+      {label}
+    </span>
+  );
+}
+
 export default function App() {
   const [health, setHealth] = useState(null);
   const [error, setError] = useState('');
@@ -26,7 +42,9 @@ export default function App() {
     };
   }, []);
 
+  const loading = !health && !error;
   const serverOk = health?.status === 'ok';
+  const dbOk = health?.database === 'connected';
 
   return (
     <main className="min-h-screen flex items-center justify-center p-6">
@@ -39,23 +57,20 @@ export default function App() {
         <div className="mt-6 space-y-3">
           <div className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3 border border-slate-200">
             <span className="text-sm font-medium text-slate-700">Server</span>
-            {error ? (
-              <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-medium text-red-700">
-                Error
-              </span>
-            ) : health ? (
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                  serverOk
-                    ? 'bg-emerald-100 text-emerald-700'
-                    : 'bg-amber-100 text-amber-700'
-                }`}
-              >
-                {health.status}
-              </span>
-            ) : (
-              <span className="text-xs text-slate-400">Checking...</span>
-            )}
+            <StatusBadge
+              loading={loading}
+              ok={!error && serverOk}
+              label={error ? 'Error' : serverOk ? 'OK' : health?.status || 'Error'}
+            />
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3 border border-slate-200">
+            <span className="text-sm font-medium text-slate-700">Database</span>
+            <StatusBadge
+              loading={loading}
+              ok={!error && dbOk}
+              label={error ? 'Error' : dbOk ? 'OK' : health?.database || 'Error'}
+            />
           </div>
         </div>
 

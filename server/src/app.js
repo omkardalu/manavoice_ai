@@ -1,8 +1,9 @@
 import express from 'express';
 import cors from 'cors';
 import { config } from './config.js';
+import { getDbStatus as defaultGetDbStatus } from './db.js';
 
-export function createApp() {
+export function createApp({ getDbStatus = defaultGetDbStatus } = {}) {
   const app = express();
 
   app.use(
@@ -13,7 +14,10 @@ export function createApp() {
   app.use(express.json());
 
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok' });
+    res.json({
+      status: 'ok',
+      database: getDbStatus(),
+    });
   });
 
   return app;

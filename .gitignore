@@ -22,7 +22,7 @@ build/
 # dist/output.css
 
 # Local LLM & Voice Model weights / checkpoints (prevents huge Git pushes)
-models/
+/models/
 weights/
 checkpoints/
 *.bin
