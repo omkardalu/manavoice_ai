@@ -4,6 +4,7 @@ import { Landmark } from '../models/Landmark.js';
 import { Session } from '../models/Session.js';
 import { runAgentTurn } from '../services/agent.js';
 import { createOrMergeIncident, getMockEtaMinutes } from '../services/dedup.js';
+import { createTicketsForIncident } from '../services/dispatch.js';
 import { resolveLandmark } from '../services/landmarks.js';
 import { detectHazard, SAFETY_WARNING_TE } from '../services/safety.js';
 
@@ -134,6 +135,9 @@ export function createTurnRouter({ llmClient } = {}) {
             callerId,
             safetyWarned: session.safetyWarned,
           });
+          if (!merged) {
+            await createTicketsForIncident(incident);
+          }
 
           const typeLabel = TYPE_LABELS[session.draft.type] || session.draft.type;
           const etaLabel = `Mock ETA: ${incident.etaMinutes} min.`;

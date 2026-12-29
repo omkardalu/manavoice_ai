@@ -42,14 +42,14 @@
 - [x] 4.3 Mock ETA by priority (critical 20, high 45, normal 90 min), labelled as mock
 
 - [x] AI check: tests pass (command and result: `npm --prefix server test` -> 8 files, 39 tests passed)
-- [ ] My check: confirmed deduplication and priority behavior
+- [x] My check: confirmed deduplication and priority behavior
 
 ## Stage 5: Parent-child dispatch
-- [ ] 5.1 Ticket templates per incident type
-- [ ] 5.2 Step 1 starts `ready`; `POST /api/tickets/:id/done` rejects locked tickets and unlocks next
-- [ ] 5.3 All done sets incident to `awaiting_verification`
+- [x] 5.1 Ticket templates per incident type
+- [x] 5.2 Step 1 starts `ready`; `POST /api/tickets/:id/done` rejects locked tickets and unlocks next
+- [x] 5.3 All done sets incident to `awaiting_verification`
 
-- [ ] AI check: tests pass (command and result: ___)
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 9 files, 43 tests passed)
 - [ ] My check: confirmed locked rejection and ticket sequence
 
 ## Stage 6: Dashboard
