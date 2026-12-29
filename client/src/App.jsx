@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react';
 import { getHealth } from './api.js';
+import Caller from './pages/Caller.jsx';
 
-function StatusBadge({ ok, label, loading }) {
-  if (loading) {
-    return <span className="text-xs text-slate-400">Checking...</span>;
-  }
-
+function StatusPill({ name, ok, label, loading }) {
   return (
-    <span
-      className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-        ok ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'
-      }`}
-    >
-      {label}
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700">
+      <span
+        className={`h-2 w-2 rounded-full ${
+          loading ? 'bg-slate-300' : ok ? 'bg-emerald-500' : 'bg-red-500'
+        }`}
+      />
+      <span>{name}:</span>
+      <span className={ok ? 'text-emerald-700' : loading ? 'text-slate-400' : 'text-red-700'}>
+        {loading ? '...' : label}
+      </span>
     </span>
   );
 }
@@ -47,45 +48,32 @@ export default function App() {
   const dbOk = health?.database === 'connected';
 
   return (
-    <main className="min-h-screen flex items-center justify-center p-6">
-      <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-sm border border-slate-200">
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-          ManaVoice AI
-        </h1>
-        <p className="mt-1 text-sm text-slate-500">System health check</p>
-
-        <div className="mt-6 space-y-3">
-          <div className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3 border border-slate-200">
-            <span className="text-sm font-medium text-slate-700">Server</span>
-            <StatusBadge
-              loading={loading}
-              ok={!error && serverOk}
-              label={error ? 'Error' : serverOk ? 'OK' : health?.status || 'Error'}
-            />
-          </div>
-
-          <div className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3 border border-slate-200">
-            <span className="text-sm font-medium text-slate-700">Database</span>
-            <StatusBadge
-              loading={loading}
-              ok={!error && dbOk}
-              label={error ? 'Error' : dbOk ? 'OK' : health?.database || 'Error'}
-            />
-          </div>
+    <main className="flex min-h-screen flex-col bg-slate-50 p-4 sm:p-6">
+      <header className="mx-auto mb-4 flex w-full max-w-2xl flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-slate-900">
+            ManaVoice AI
+          </h1>
+          <p className="text-xs text-slate-500">Civic utility triage assistant</p>
         </div>
 
-        {error && (
-          <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 border border-red-200">
-            {error}
-          </p>
-        )}
+        <div className="flex items-center gap-2">
+          <StatusPill
+            name="Server"
+            loading={loading}
+            ok={!error && serverOk}
+            label={error ? 'Error' : serverOk ? 'OK' : health?.status || 'Error'}
+          />
+          <StatusPill
+            name="Database"
+            loading={loading}
+            ok={!error && dbOk}
+            label={error ? 'Error' : dbOk ? 'OK' : health?.database || 'Error'}
+          />
+        </div>
+      </header>
 
-        {health && (
-          <pre className="mt-4 overflow-x-auto rounded-lg bg-slate-900 p-3 text-xs text-slate-100">
-            {JSON.stringify(health, null, 2)}
-          </pre>
-        )}
-      </div>
+      <Caller />
     </main>
   );
 }
