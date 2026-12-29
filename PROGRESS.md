@@ -17,14 +17,14 @@
 - [x] 1.4 Caller page with chat box
 
 - [x] AI check: tests pass (command and result: `npm --prefix server test` -> 5 files, 17 tests passed; `npm --prefix client run build` -> succeeded; live `POST /api/turn` returned `incidentId` and Tenglish reply)
-- [ ] My check: typed "Gajuwaka lo current ledu" and saw a `power_outage` incident created
+- [x] My check: typed "Gajuwaka lo current ledu" and saw a `power_outage` incident created
 
 ## Stage 2: Safety interception
-- [ ] 2.1 `safety.js`: `detectHazard(text) -> boolean`
-- [ ] 2.2 Fixed Telugu warning, priority `critical`, skip intake for that turn
+- [x] 2.1 `safety.js`: `detectHazard(text) -> boolean`
+- [x] 2.2 Fixed Telugu warning, priority `critical`, skip intake for that turn
 - [ ] 2.3 STOP to confirm Telugu warning reads naturally
 
-- [ ] AI check: tests pass (command and result: ___)
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 6 files, 24 tests passed)
 - [ ] My check: typed "wire spark avutundi" and saw the warning first
 
 ## Stage 3: Landmarks

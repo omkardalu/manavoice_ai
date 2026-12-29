@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { Incident } from '../models/Incident.js';
 import { Session } from '../models/Session.js';
 import { runAgentTurn } from '../services/agent.js';
+import { detectHazard, SAFETY_WARNING_TE } from '../services/safety.js';
 
 export function createTurnRouter({ llmClient } = {}) {
   const router = Router();
@@ -24,6 +25,27 @@ export function createTurnRouter({ llmClient } = {}) {
         session = new Session({ callerId, messages: [] });
       }
 
+      // Pure-code safety interception runs before the LLM
+      if (detectHazard(text) && !session.safetyWarned) {
+        session.safetyWarned = true;
+
+        if (session.incidentId) {
+          await Incident.findByIdAndUpdate(session.incidentId, {
+            $set: { priority: 'critical' },
+          });
+        }
+
+        session.messages.push({ role: 'user', text });
+        session.messages.push({ role: 'assistant', text: SAFETY_WARNING_TE });
+        await session.save();
+
+        return res.json({
+          reply: SAFETY_WARNING_TE,
+          incidentId: session.incidentId ? session.incidentId.toString() : null,
+          safety: true,
+        });
+      }
+
       const history = session.messages.map((m) => ({
         role: m.role,
         text: m.text,
@@ -34,12 +56,13 @@ export function createTurnRouter({ llmClient } = {}) {
         messages: history,
         llmClient,
         onCreateIncident: async ({ type, landmarkText }) => {
+          const priority = session.safetyWarned ? 'critical' : 'normal';
           const incident = await Incident.create({
             type,
             landmarkText,
             reporters: [callerId],
             households: 1,
-            priority: 'normal',
+            priority,
             status: 'open',
           });
           return { incidentId: incident._id.toString() };
