@@ -71,11 +71,11 @@
 - [x] My check: tested 10 spoken phrases and reported results
 
 ## Stage 8: Verification
-- [ ] 8.1 "Mark Fixed" button when `awaiting_verification` with in-browser callback per reporter
-- [ ] 8.2 `POST /api/incidents/:id/verify` `{callerId, answer}` classifying yes/no/unclear
-- [ ] 8.3 Any "no" reopens, raises priority, resets tickets; "yes" with no "no" verifies; unclear stays
+- [x] 8.1 "Mark Fixed" button when `awaiting_verification` with in-browser callback per reporter
+- [x] 8.2 `POST /api/incidents/:id/verify` `{callerId, answer}` classifying yes/no/unclear
+- [x] 8.3 Any "no" reopens, raises priority, resets tickets; "yes" with no "no" verifies; unclear stays
 
-- [ ] AI check: tests pass (command and result: ___)
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 13 files, 57 tests passed; `npm --prefix client run build` -> succeeded)
 - [ ] My check: confirmed "Ledu, inka raledu" reopens and silence never verifies
 
 ## Stage 9: Deploy

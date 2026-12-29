@@ -97,6 +97,7 @@ export async function completeTicket(ticketId) {
   const incident = await Incident.findById(ticket.incidentId);
   if (incident && remaining === 0) {
     incident.status = 'awaiting_verification';
+    incident.verifications = [];
     await incident.save();
   }
 

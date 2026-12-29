@@ -30,7 +30,7 @@ export function createApp({
   });
 
   app.use('/api/turn', createTurnRouter({ llmClient, onIncidentUpdated }));
-  app.use('/api/incidents', createIncidentsRouter());
+  app.use('/api/incidents', createIncidentsRouter({ onIncidentUpdated }));
   app.use('/api/tickets', createTicketsRouter({ onIncidentUpdated }));
   app.use(
     '/api/voice',

@@ -72,6 +72,22 @@ const incidentSchema = new mongoose.Schema(
       type: Number,
       default: null,
     },
+    verifications: {
+      type: [
+        {
+          _id: false,
+          callerId: { type: String, required: true },
+          answer: { type: String, default: '' },
+          verdict: {
+            type: String,
+            enum: ['yes', 'no', 'unclear'],
+            required: true,
+          },
+          respondedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
   },
   { timestamps: true }
 );
