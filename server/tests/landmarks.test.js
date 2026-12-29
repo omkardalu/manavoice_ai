@@ -1,0 +1,87 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import { Landmark } from '../src/models/Landmark.js';
+import { LANDMARKS, seedLandmarks } from '../src/seed.js';
+import { normalizeText, resolveLandmark } from '../src/services/landmarks.js';
+
+let mongoServer;
+
+beforeAll(async () => {
+  mongoServer = await MongoMemoryServer.create();
+  await mongoose.connect(mongoServer.getUri());
+});
+
+beforeEach(async () => {
+  await Landmark.deleteMany({});
+  await seedLandmarks();
+});
+
+afterAll(async () => {
+  await mongoose.disconnect();
+  if (mongoServer) {
+    await mongoServer.stop();
+  }
+});
+
+describe('seedLandmarks', () => {
+  it('seeds 12 Visakhapatnam landmarks with clearly mock IDs and is idempotent', async () => {
+    expect(LANDMARKS.length).toBeGreaterThanOrEqual(10);
+    expect(LANDMARKS.length).toBeLessThanOrEqual(15);
+
+    const count1 = await Landmark.countDocuments();
+    expect(count1).toBe(LANDMARKS.length);
+
+    await seedLandmarks();
+    const count2 = await Landmark.countDocuments();
+    expect(count2).toBe(LANDMARKS.length);
+
+    const sample = await Landmark.findOne({ name: 'Duvvada Railway Gate' });
+    expect(sample).not.toBeNull();
+    expect(sample.feederId).toMatch(/^MOCK-/);
+    expect(sample.ward).toMatch(/^MOCK-/);
+    expect(sample.waterZone).toMatch(/^MOCK-/);
+  });
+});
+
+describe('landmarks service', () => {
+  it('normalizes punctuation, casing, whitespace, and filler words', () => {
+    expect(normalizeText('  Duvvada, Railway Gate pakkana!! ')).toBe(
+      'duvvada railway gate'
+    );
+    expect(normalizeText('Auto Nagar signal daggara')).toBe(
+      'auto nagar signal'
+    );
+  });
+
+  it('uniquely matches "Duvvada railway gate pakkana" and fills all three IDs', async () => {
+    const result = await resolveLandmark('Duvvada railway gate pakkana');
+    expect(result.status).toBe('matched');
+    expect(result.landmark.name).toBe('Duvvada Railway Gate');
+    expect(result.landmark.feederId).toMatch(/^MOCK-/);
+    expect(result.landmark.ward).toMatch(/^MOCK-/);
+    expect(result.landmark.waterZone).toMatch(/^MOCK-/);
+  });
+
+  it('matches aliases including Telugu text', async () => {
+    const en = await resolveLandmark('autonagar signal');
+    expect(en.status).toBe('matched');
+    expect(en.landmark.name).toBe('Auto Nagar Signal');
+
+    const te = await resolveLandmark('గాజువాక జంక్షన్ దగ్గర');
+    expect(te.status).toBe('matched');
+    expect(te.landmark.name).toBe('Gajuwaka Junction');
+  });
+
+  it('returns ambiguous when multiple landmarks match instead of guessing', async () => {
+    const result = await resolveLandmark('junction');
+    expect(result.status).toBe('ambiguous');
+    expect(result.matches.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('returns none for an unknown landmark', async () => {
+    const result = await resolveLandmark('Atlantis Underwater Mall');
+    expect(result.status).toBe('none');
+    expect(result.matches).toEqual([]);
+  });
+});

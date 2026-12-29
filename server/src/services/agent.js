@@ -154,6 +154,14 @@ export async function runAgentTurn({
   }
 
   const created = await onCreateIncident(validation.value);
+  if (created?.skipFollowUp) {
+    return {
+      reply: created.reply,
+      incidentId: created.incidentId ? String(created.incidentId) : null,
+      safety: false,
+    };
+  }
+
   const incidentId = created?.incidentId ? String(created.incidentId) : null;
 
   const modelContent = firstResponse?.candidates?.[0]?.content;

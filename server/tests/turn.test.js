@@ -1,10 +1,12 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { createApp } from '../src/app.js';
 import { Incident } from '../src/models/Incident.js';
+import { Landmark } from '../src/models/Landmark.js';
 import { Session } from '../src/models/Session.js';
+import { seedLandmarks } from '../src/seed.js';
 import { SAFETY_WARNING_TE } from '../src/services/safety.js';
 
 let mongoServer;
@@ -14,8 +16,16 @@ beforeAll(async () => {
   await mongoose.connect(mongoServer.getUri());
 });
 
+beforeEach(async () => {
+  await seedLandmarks();
+});
+
 afterEach(async () => {
-  await Promise.all([Incident.deleteMany({}), Session.deleteMany({})]);
+  await Promise.all([
+    Incident.deleteMany({}),
+    Session.deleteMany({}),
+    Landmark.deleteMany({}),
+  ]);
 });
 
 afterAll(async () => {
@@ -24,6 +34,20 @@ afterAll(async () => {
     await mongoServer.stop();
   }
 });
+
+function mockCreateIncidentCall(type, landmarkText) {
+  return {
+    functionCalls: [{ name: 'createIncident', args: { type, landmarkText } }],
+    candidates: [
+      {
+        content: {
+          role: 'model',
+          parts: [{ functionCall: { name: 'createIncident', args: { type, landmarkText } } }],
+        },
+      },
+    ],
+  };
+}
 
 describe('POST /api/turn', () => {
   it('returns 400 when callerId or text is missing', async () => {
@@ -34,68 +58,121 @@ describe('POST /api/turn', () => {
     expect(res.body.error).toBeTruthy();
   });
 
-  it('creates a power_outage incident for "Gajuwaka lo current ledu" with mocked LLM', async () => {
+  it('repeats resolved landmark and creates nothing until the caller confirms', async () => {
     const mockGenerateContent = vi
       .fn()
-      .mockResolvedValueOnce({
-        functionCalls: [
-          {
-            name: 'createIncident',
-            args: { type: 'power_outage', landmarkText: 'Gajuwaka' },
-          },
-        ],
-        candidates: [
-          {
-            content: {
-              role: 'model',
-              parts: [
-                {
-                  functionCall: {
-                    name: 'createIncident',
-                    args: { type: 'power_outage', landmarkText: 'Gajuwaka' },
-                  },
-                },
-              ],
-            },
-          },
-        ],
-      })
-      .mockResolvedValueOnce({
-        functionCalls: [],
-        candidates: [
-          {
-            content: {
-              role: 'model',
-              parts: [{ text: 'Gajuwaka lo power outage report register chesamu.' }],
-            },
-          },
-        ],
-      });
+      .mockResolvedValueOnce(
+        mockCreateIncidentCall('power_outage', 'Duvvada railway gate pakkana')
+      );
+
+    const app = createApp({
+      llmClient: { generateContent: mockGenerateContent },
+    });
+
+    const first = await request(app).post('/api/turn').send({
+      callerId: 'caller-1',
+      text: 'Duvvada railway gate pakkana current ledu',
+    });
+
+    expect(first.status).toBe(200);
+    expect(first.body.safety).toBe(false);
+    expect(first.body.incidentId).toBeNull();
+    expect(first.body.reply).toContain('Duvvada Railway Gate');
+    expect(await Incident.countDocuments()).toBe(0);
+
+    const second = await request(app).post('/api/turn').send({
+      callerId: 'caller-1',
+      text: 'avunu',
+    });
+
+    expect(second.status).toBe(200);
+    expect(second.body.safety).toBe(false);
+    expect(second.body.incidentId).toBeTruthy();
+
+    const incident = await Incident.findById(second.body.incidentId);
+    expect(incident).not.toBeNull();
+    expect(incident.type).toBe('power_outage');
+    expect(incident.landmarkText).toBe('Duvvada Railway Gate');
+    expect(incident.landmarkId).toBeTruthy();
+    expect(incident.feederId).toBe('MOCK-FDR-DV01');
+    expect(incident.ward).toBe('MOCK-WARD-65');
+    expect(incident.waterZone).toBe('MOCK-WZ-WEST-01');
+    expect(incident.reporters).toContain('caller-1');
+
+    const session = await Session.findOne({ callerId: 'caller-1' });
+    expect(session.messages).toHaveLength(4);
+    expect(session.incidentId.toString()).toBe(second.body.incidentId);
+    expect(session.draft.landmarkId).toBeNull();
+  });
+
+  it('asks a clarifying question for an unknown place and creates no incident', async () => {
+    const mockGenerateContent = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockCreateIncidentCall('water_leak', 'Atlantis Underwater Mall')
+      );
 
     const app = createApp({
       llmClient: { generateContent: mockGenerateContent },
     });
 
     const res = await request(app).post('/api/turn').send({
-      callerId: 'caller-1',
-      text: 'Gajuwaka lo current ledu',
+      callerId: 'caller-unknown',
+      text: 'Atlantis Underwater Mall lo water leak',
     });
 
     expect(res.status).toBe(200);
-    expect(res.body.safety).toBe(false);
-    expect(res.body.incidentId).toBeTruthy();
-    expect(res.body.reply).toBe('Gajuwaka lo power outage report register chesamu.');
+    expect(res.body.incidentId).toBeNull();
+    expect(res.body.reply).toMatch(/landmark|area/i);
+    expect(await Incident.countDocuments()).toBe(0);
+  });
 
-    const incident = await Incident.findById(res.body.incidentId);
-    expect(incident).not.toBeNull();
-    expect(incident.type).toBe('power_outage');
-    expect(incident.landmarkText).toBe('Gajuwaka');
-    expect(incident.reporters).toContain('caller-1');
+  it('lists matching landmarks when location is ambiguous instead of guessing', async () => {
+    const mockGenerateContent = vi
+      .fn()
+      .mockResolvedValueOnce(mockCreateIncidentCall('power_outage', 'junction'));
 
-    const session = await Session.findOne({ callerId: 'caller-1' });
-    expect(session).not.toBeNull();
-    expect(session.messages).toHaveLength(2);
-    expect(session.incidentId.toString()).toBe(res.body.incidentId);
+    const app = createApp({
+      llmClient: { generateContent: mockGenerateContent },
+    });
+
+    const res = await request(app).post('/api/turn').send({
+      callerId: 'caller-ambig',
+      text: 'junction lo current ledu',
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.incidentId).toBeNull();
+    expect(res.body.reply).toMatch(/Gajuwaka Junction|Jagadamba Junction|Kurmannapalem Junction/);
+    expect(await Incident.countDocuments()).toBe(0);
+  });
+
+  it('clears pending draft when caller denies confirmation', async () => {
+    const mockGenerateContent = vi
+      .fn()
+      .mockResolvedValueOnce(mockCreateIncidentCall('power_outage', 'Gajuwaka'));
+
+    const app = createApp({
+      llmClient: { generateContent: mockGenerateContent },
+    });
+
+    await request(app).post('/api/turn').send({
+      callerId: 'caller-deny',
+      text: 'Gajuwaka lo current ledu',
+    });
+
+    const second = await request(app).post('/api/turn').send({
+      callerId: 'caller-deny',
+      text: 'ledu',
+    });
+
+    expect(second.status).toBe(200);
+    expect(second.body.incidentId).toBeNull();
+    expect(await Incident.countDocuments()).toBe(0);
+
+    const session = await Session.findOne({ callerId: 'caller-deny' });
+    expect(session.draft.type).toBeNull();
+    expect(session.draft.landmarkId).toBeNull();
   });
 
   it('persists conversation messages across turns for the same callerId', async () => {
@@ -112,40 +189,7 @@ describe('POST /api/turn', () => {
           },
         ],
       })
-      .mockResolvedValueOnce({
-        functionCalls: [
-          {
-            name: 'createIncident',
-            args: { type: 'water_leak', landmarkText: 'MVP Colony' },
-          },
-        ],
-        candidates: [
-          {
-            content: {
-              role: 'model',
-              parts: [
-                {
-                  functionCall: {
-                    name: 'createIncident',
-                    args: { type: 'water_leak', landmarkText: 'MVP Colony' },
-                  },
-                },
-              ],
-            },
-          },
-        ],
-      })
-      .mockResolvedValueOnce({
-        functionCalls: [],
-        candidates: [
-          {
-            content: {
-              role: 'model',
-              parts: [{ text: 'MVP Colony water leak report register chesamu.' }],
-            },
-          },
-        ],
-      });
+      .mockResolvedValueOnce(mockCreateIncidentCall('water_leak', 'MVP Colony'));
 
     const app = createApp({
       llmClient: { generateContent: mockGenerateContent },
@@ -163,10 +207,18 @@ describe('POST /api/turn', () => {
       text: 'MVP Colony',
     });
     expect(second.status).toBe(200);
-    expect(second.body.incidentId).toBeTruthy();
+    expect(second.body.incidentId).toBeNull();
+    expect(second.body.reply).toContain('MVP Colony Sector 4');
+
+    const third = await request(app).post('/api/turn').send({
+      callerId: 'caller-2',
+      text: 'yes',
+    });
+    expect(third.status).toBe(200);
+    expect(third.body.incidentId).toBeTruthy();
 
     const session = await Session.findOne({ callerId: 'caller-2' });
-    expect(session.messages).toHaveLength(4);
+    expect(session.messages).toHaveLength(6);
   });
 
   it('intercepts the first hazard before the LLM and works even if the LLM is down', async () => {
@@ -196,43 +248,12 @@ describe('POST /api/turn', () => {
     expect(session.messages).toHaveLength(2);
   });
 
-  it('marks later incident critical after a safety warning and skips repeating warning', async () => {
+  it('marks later confirmed incident critical after a safety warning', async () => {
     const mockGenerateContent = vi
       .fn()
-      .mockResolvedValueOnce({
-        functionCalls: [
-          {
-            name: 'createIncident',
-            args: { type: 'live_wire_water', landmarkText: 'Duvvada' },
-          },
-        ],
-        candidates: [
-          {
-            content: {
-              role: 'model',
-              parts: [
-                {
-                  functionCall: {
-                    name: 'createIncident',
-                    args: { type: 'live_wire_water', landmarkText: 'Duvvada' },
-                  },
-                },
-              ],
-            },
-          },
-        ],
-      })
-      .mockResolvedValueOnce({
-        functionCalls: [],
-        candidates: [
-          {
-            content: {
-              role: 'model',
-              parts: [{ text: 'Duvvada report register chesamu.' }],
-            },
-          },
-        ],
-      });
+      .mockResolvedValueOnce(
+        mockCreateIncidentCall('live_wire_water', 'Duvvada gate')
+      );
 
     const app = createApp({
       llmClient: { generateContent: mockGenerateContent },
@@ -247,20 +268,29 @@ describe('POST /api/turn', () => {
 
     const second = await request(app).post('/api/turn').send({
       callerId: 'caller-hazard-2',
-      text: 'Duvvada lo wire spark avutundi, evariki gayam kaledu',
+      text: 'Duvvada gate lo wire spark avutundi, evariki gayam kaledu',
     });
     expect(second.status).toBe(200);
     expect(second.body.safety).toBe(false);
-    expect(second.body.incidentId).toBeTruthy();
+    expect(second.body.incidentId).toBeNull();
+    expect(second.body.reply).toContain('Duvvada Railway Gate');
 
-    const incident = await Incident.findById(second.body.incidentId);
+    const third = await request(app).post('/api/turn').send({
+      callerId: 'caller-hazard-2',
+      text: 'avunu',
+    });
+    expect(third.status).toBe(200);
+    expect(third.body.incidentId).toBeTruthy();
+
+    const incident = await Incident.findById(third.body.incidentId);
     expect(incident.priority).toBe('critical');
+    expect(incident.feederId).toBe('MOCK-FDR-DV01');
   });
 
   it('upgrades an existing session incident to critical on first hazard', async () => {
     const existing = await Incident.create({
       type: 'power_outage',
-      landmarkText: 'Gajuwaka',
+      landmarkText: 'Gajuwaka Junction',
       reporters: ['caller-hazard-3'],
       priority: 'normal',
     });
