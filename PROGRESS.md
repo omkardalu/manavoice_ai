@@ -80,8 +80,8 @@
 
 ## Stage 9: Deploy
 - [x] 9.1 `npm run seed:reset` refuses unless `--confirm` is passed
-- [ ] 9.2 STOP for Render backend deployment and env vars
-- [ ] 9.3 STOP for Vercel frontend deployment (`VITE_API_URL`) and `CLIENT_URL` on Render
+- [x] 9.2 STOP for Render backend deployment and env vars (`https://manavoice-ai.onrender.com` -> DB connected)
+- [x] 9.3 STOP for Vercel frontend deployment (`VITE_API_URL`) and `CLIENT_URL` on Render (`https://client-five-gules-56.vercel.app`)
 - [ ] 9.4 Test public link including microphone on a phone
 - [ ] 9.5 Write `DEMO.md`, update README checkboxes, STOP for backup video
 
