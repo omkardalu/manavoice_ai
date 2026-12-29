@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { Server as SocketIOServer } from 'socket.io';
-import { createApp } from './app.js';
+import { createApp, parseAllowedOrigins } from './app.js';
 import { config } from './config.js';
 import { connectDb } from './db.js';
 
@@ -14,10 +14,11 @@ const app = createApp({
   },
 });
 
+const allowedOrigins = parseAllowedOrigins(config.clientUrl);
 const httpServer = http.createServer(app);
 io = new SocketIOServer(httpServer, {
   cors: {
-    origin: config.clientUrl,
+    origin: allowedOrigins.length <= 1 ? allowedOrigins[0] || '*' : allowedOrigins,
     methods: ['GET', 'POST'],
   },
 });
@@ -38,8 +39,8 @@ async function start() {
     console.warn('MONGODB_URI is not set; starting without database connection.');
   }
 
-  httpServer.listen(config.port, () => {
-    console.log(`ManaVoice AI server listening on http://localhost:${config.port}`);
+  httpServer.listen(config.port, '0.0.0.0', () => {
+    console.log(`ManaVoice AI server listening on http://0.0.0.0:${config.port}`);
   });
 }
 

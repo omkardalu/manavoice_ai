@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
-    "test": "vitest run"
+    "test": "vitest run",
+    "seed": "node src/seed.js",
+    "seed:reset": "node src/seed.js --reset"
   },
   "dependencies": {
     "@google/genai": "^3.12.0",

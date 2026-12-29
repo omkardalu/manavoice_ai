@@ -1,7 +1,12 @@
 import { pathToFileURL } from 'node:url';
 import { config } from './config.js';
 import { connectDb, disconnectDb } from './db.js';
+import { Incident } from './models/Incident.js';
 import { Landmark } from './models/Landmark.js';
+import { Session } from './models/Session.js';
+import { Ticket } from './models/Ticket.js';
+import { getMockEtaMinutes } from './services/dedup.js';
+import { createTicketsForIncident } from './services/dispatch.js';
 
 export const LANDMARKS = [
   {
@@ -171,14 +176,108 @@ export async function seedLandmarks() {
   return LANDMARKS.length;
 }
 
+export async function resetDemoData({ confirm = false } = {}) {
+  if (!confirm) {
+    throw new Error(
+      'Refusing to reset database without --confirm. Run: npm --prefix server run seed:reset -- --confirm'
+    );
+  }
+
+  await Promise.all([
+    Ticket.deleteMany({}),
+    Incident.deleteMany({}),
+    Session.deleteMany({}),
+    Landmark.deleteMany({}),
+  ]);
+
+  const landmarkCount = await seedLandmarks();
+
+  const duvvada = await Landmark.findOne({ name: 'Duvvada Railway Gate' });
+  const gajuwaka = await Landmark.findOne({ name: 'Gajuwaka Junction' });
+  const mvp = await Landmark.findOne({ name: 'MVP Colony Sector 4' });
+
+  const demoSpecs = [
+    {
+      type: 'live_wire_water',
+      landmark: duvvada,
+      reporters: ['demo-caller-1', 'demo-caller-2'],
+      priority: 'critical',
+      status: 'open',
+    },
+    {
+      type: 'power_outage',
+      landmark: gajuwaka,
+      reporters: ['demo-caller-3', 'demo-caller-4', 'demo-caller-5'],
+      priority: 'high',
+      status: 'open',
+    },
+    {
+      type: 'water_leak',
+      landmark: mvp,
+      reporters: ['demo-caller-6'],
+      priority: 'normal',
+      status: 'awaiting_verification',
+      markAllDone: true,
+    },
+  ];
+
+  let incidentCount = 0;
+  for (const spec of demoSpecs) {
+    if (!spec.landmark) continue;
+    const incident = await Incident.create({
+      type: spec.type,
+      landmarkId: spec.landmark._id,
+      landmarkText: spec.landmark.name,
+      feederId: spec.landmark.feederId,
+      ward: spec.landmark.ward,
+      waterZone: spec.landmark.waterZone,
+      reporters: spec.reporters,
+      households: spec.reporters.length,
+      priority: spec.priority,
+      status: spec.status,
+      etaMinutes: getMockEtaMinutes(spec.priority),
+    });
+    const tickets = await createTicketsForIncident(incident);
+    if (spec.markAllDone) {
+      for (const ticket of tickets) {
+        ticket.status = 'done';
+        await ticket.save();
+      }
+    }
+    incidentCount += 1;
+  }
+
+  return {
+    landmarks: landmarkCount,
+    incidents: incidentCount,
+  };
+}
+
 const isDirectRun =
   process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isDirectRun) {
+  const wantsReset = process.argv.includes('--reset');
+  const confirmed = process.argv.includes('--confirm');
+
+  if (wantsReset && !confirmed) {
+    console.error(
+      'Refusing to run seed:reset without --confirm. Run: npm --prefix server run seed:reset -- --confirm'
+    );
+    process.exit(1);
+  }
+
   connectDb(config.mongodbUri)
     .then(async () => {
-      const count = await seedLandmarks();
-      console.log(`Seeded ${count} mock Visakhapatnam landmarks.`);
+      if (wantsReset) {
+        const summary = await resetDemoData({ confirm: true });
+        console.log(
+          `Demo reset complete: ${summary.landmarks} mock landmarks, ${summary.incidents} demo incidents.`
+        );
+      } else {
+        const count = await seedLandmarks();
+        console.log(`Seeded ${count} mock Visakhapatnam landmarks.`);
+      }
     })
     .catch((err) => {
       console.error('Seed failed:', err.message);

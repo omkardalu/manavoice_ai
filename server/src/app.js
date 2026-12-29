@@ -7,6 +7,13 @@ import { createTurnRouter } from './routes/turn.js';
 import { createTicketsRouter } from './routes/tickets.js';
 import { createVoiceRouter } from './routes/voice.js';
 
+export function parseAllowedOrigins(clientUrl = '') {
+  return clientUrl
+    .split(',')
+    .map((u) => u.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
 export function createApp({
   getDbStatus = defaultGetDbStatus,
   llmClient,
@@ -14,10 +21,11 @@ export function createApp({
   speechService,
 } = {}) {
   const app = express();
+  const allowedOrigins = parseAllowedOrigins(config.clientUrl);
 
   app.use(
     cors({
-      origin: config.clientUrl,
+      origin: allowedOrigins.length <= 1 ? allowedOrigins[0] || '*' : allowedOrigins,
     })
   );
   app.use(express.json());
