@@ -5,11 +5,13 @@ import { getDbStatus as defaultGetDbStatus } from './db.js';
 import { createIncidentsRouter } from './routes/incidents.js';
 import { createTurnRouter } from './routes/turn.js';
 import { createTicketsRouter } from './routes/tickets.js';
+import { createVoiceRouter } from './routes/voice.js';
 
 export function createApp({
   getDbStatus = defaultGetDbStatus,
   llmClient,
   onIncidentUpdated,
+  speechService,
 } = {}) {
   const app = express();
 
@@ -30,6 +32,10 @@ export function createApp({
   app.use('/api/turn', createTurnRouter({ llmClient, onIncidentUpdated }));
   app.use('/api/incidents', createIncidentsRouter());
   app.use('/api/tickets', createTicketsRouter({ onIncidentUpdated }));
+  app.use(
+    '/api/voice',
+    createVoiceRouter({ llmClient, onIncidentUpdated, speechService })
+  );
 
   return app;
 }
