@@ -34,14 +34,14 @@
 - [x] 3.4 Agent repeats location and waits for confirmation before creating incident
 
 - [x] AI check: tests pass (command and result: `npm --prefix server test` -> 7 files, 33 tests passed; `node server/src/seed.js` -> seeded 12 mock Visakhapatnam landmarks into Atlas)
-- [ ] My check: "Duvvada railway gate pakkana" filled all three IDs and unknown place asked for clarification
+- [x] My check: "Duvvada railway gate pakkana" filled all three IDs and unknown place asked for clarification
 
 ## Stage 4: Deduplication
-- [ ] 4.1 `findActiveIncident(type, feederId)` within 6 hours, not `verified`
-- [ ] 4.2 Merge callers, unique `households`, 3+ sets at least `high`, never lower priority
-- [ ] 4.3 Mock ETA by priority (critical 20, high 45, normal 90 min), labelled as mock
+- [x] 4.1 `findActiveIncident(type, feederId)` within 6 hours, not `verified`
+- [x] 4.2 Merge callers, unique `households`, 3+ sets at least `high`, never lower priority
+- [x] 4.3 Mock ETA by priority (critical 20, high 45, normal 90 min), labelled as mock
 
-- [ ] AI check: tests pass (command and result: ___)
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 8 files, 39 tests passed)
 - [ ] My check: confirmed deduplication and priority behavior
 
 ## Stage 5: Parent-child dispatch

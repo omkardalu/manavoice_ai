@@ -321,4 +321,58 @@ describe('POST /api/turn', () => {
     const updated = await Incident.findById(existing._id);
     expect(updated.priority).toBe('critical');
   });
+
+  it('merges a second caller into the active incident and still warns on hazard', async () => {
+    const mockGenerateContent = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockCreateIncidentCall('power_outage', 'Gajuwaka junction')
+      )
+      .mockResolvedValueOnce(
+        mockCreateIncidentCall('power_outage', 'Gajuwaka')
+      );
+
+    const app = createApp({
+      llmClient: { generateContent: mockGenerateContent },
+    });
+
+    // Caller 1 creates incident
+    await request(app).post('/api/turn').send({
+      callerId: 'merge-c1',
+      text: 'Gajuwaka junction lo current ledu',
+    });
+    const c1Confirm = await request(app).post('/api/turn').send({
+      callerId: 'merge-c1',
+      text: 'yes',
+    });
+    expect(c1Confirm.body.reply).toMatch(/mock ETA/i);
+    expect(c1Confirm.body.reply).toContain('90');
+
+    // Caller 2 merges into same incident
+    await request(app).post('/api/turn').send({
+      callerId: 'merge-c2',
+      text: 'Gajuwaka lo current ledu',
+    });
+    const c2Confirm = await request(app).post('/api/turn').send({
+      callerId: 'merge-c2',
+      text: 'avunu',
+    });
+    expect(c2Confirm.body.incidentId).toBe(c1Confirm.body.incidentId);
+
+    const merged = await Incident.findById(c1Confirm.body.incidentId);
+    expect(merged.households).toBe(2);
+    expect(merged.reporters).toEqual(['merge-c1', 'merge-c2']);
+
+    // Merged caller sending a hazard still gets safety warning
+    const hazard = await request(app).post('/api/turn').send({
+      callerId: 'merge-c2',
+      text: 'wire spark avutundi',
+    });
+    expect(hazard.body.safety).toBe(true);
+    expect(hazard.body.reply).toBe(SAFETY_WARNING_TE);
+
+    const upgraded = await Incident.findById(c1Confirm.body.incidentId);
+    expect(upgraded.priority).toBe('critical');
+    expect(upgraded.etaMinutes).toBe(20);
+  });
 });
