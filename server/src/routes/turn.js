@@ -68,7 +68,12 @@ function classifyConfirmation(text) {
   return 'other';
 }
 
-export function createTurnRouter({ llmClient } = {}) {
+export function createTurnRouter({ llmClient, onIncidentUpdated } = {}) {
+  const emitUpdate = (incidentId) => {
+    if (typeof onIncidentUpdated === 'function' && incidentId) {
+      onIncidentUpdated({ incidentId: String(incidentId) });
+    }
+  };
   const router = Router();
 
   router.post('/', async (req, res) => {
@@ -100,6 +105,7 @@ export function createTurnRouter({ llmClient } = {}) {
               etaMinutes: getMockEtaMinutes('critical'),
             },
           });
+          emitUpdate(session.incidentId);
         }
 
         session.messages.push({ role: 'user', text });
@@ -150,6 +156,8 @@ export function createTurnRouter({ llmClient } = {}) {
           session.messages.push({ role: 'user', text });
           session.messages.push({ role: 'assistant', text: reply });
           await session.save();
+
+          emitUpdate(incident._id);
 
           return res.json({
             reply,

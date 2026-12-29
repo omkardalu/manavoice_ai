@@ -1,0 +1,248 @@
+import { useCallback, useEffect, useState } from 'react';
+import { io } from 'socket.io-client';
+import { API_URL, getIncidents, markTicketDone } from '../api.js';
+
+const PRIORITY_STYLES = {
+  critical: 'bg-red-100 text-red-800 border-red-200',
+  high: 'bg-amber-100 text-amber-800 border-amber-200',
+  normal: 'bg-slate-100 text-slate-700 border-slate-200',
+};
+
+const STATUS_STYLES = {
+  open: 'bg-blue-50 text-blue-700 border-blue-200',
+  awaiting_verification: 'bg-purple-50 text-purple-700 border-purple-200',
+  verified: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  reopened: 'bg-rose-50 text-rose-700 border-rose-200',
+};
+
+const TICKET_STATUS_STYLES = {
+  ready: 'bg-emerald-100 text-emerald-800',
+  locked: 'bg-slate-200 text-slate-600',
+  done: 'bg-blue-100 text-blue-800',
+};
+
+const TYPE_LABELS = {
+  live_wire_water: 'Live wire in water',
+  fallen_pole: 'Fallen pole',
+  power_outage: 'Power outage',
+  water_leak: 'Water leak',
+  blocked_drain: 'Blocked drain',
+};
+
+export default function Dashboard() {
+  const [incidents, setIncidents] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [connected, setConnected] = useState(false);
+  const [busyTicketId, setBusyTicketId] = useState(null);
+  const [error, setError] = useState('');
+
+  const loadIncidents = useCallback(async () => {
+    try {
+      const list = await getIncidents();
+      setIncidents(list);
+      setError('');
+    } catch (err) {
+      setError(err.message || 'Could not load incidents.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadIncidents();
+
+    const socket = io(API_URL, {
+      reconnection: true,
+    });
+
+    socket.on('connect', () => {
+      setConnected(true);
+      loadIncidents();
+    });
+
+    socket.on('disconnect', () => {
+      setConnected(false);
+    });
+
+    socket.on('incident:updated', () => {
+      loadIncidents();
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [loadIncidents]);
+
+  async function handleDone(ticketId) {
+    setBusyTicketId(ticketId);
+    setError('');
+    try {
+      await markTicketDone(ticketId);
+      await loadIncidents();
+    } catch (err) {
+      setError(err.message || 'Could not complete ticket.');
+    } finally {
+      setBusyTicketId(null);
+    }
+  }
+
+  return (
+    <section className="mx-auto w-full max-w-4xl space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900">
+            Operations Dashboard
+          </h2>
+          <p className="text-xs text-slate-500">
+            Critical incidents appear first. Mock ETAs &amp; zone IDs are clearly labelled.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                connected ? 'bg-emerald-500' : 'bg-amber-400'
+              }`}
+            />
+            {connected ? 'Live' : 'Reconnecting...'}
+          </span>
+          <button
+            type="button"
+            onClick={loadIncidents}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+          >
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700">
+          {error}
+        </div>
+      )}
+
+      {loading && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+          Loading incidents...
+        </div>
+      )}
+
+      {!loading && incidents.length === 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+          No incidents reported yet. Send a report from the Caller tab to see it appear live.
+        </div>
+      )}
+
+      <div className="space-y-3">
+        {incidents.map((incident) => (
+          <article
+            key={incident._id}
+            className={`rounded-2xl border bg-white p-4 shadow-sm ${
+              incident.priority === 'critical'
+                ? 'border-red-300'
+                : 'border-slate-200'
+            }`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-semibold text-slate-900">
+                    {incident.landmarkText || 'Unknown landmark'}
+                  </h3>
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+                    {TYPE_LABELS[incident.type] || incident.type}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Households:{' '}
+                  <strong className="text-slate-800">{incident.households}</strong>
+                  {incident.etaMinutes != null && (
+                    <>
+                      {' · '}Mock ETA:{' '}
+                      <strong className="text-slate-800">
+                        {incident.etaMinutes} min
+                      </strong>
+                    </>
+                  )}
+                  {incident.feederId && (
+                    <>
+                      {' · '}
+                      <span>{incident.feederId}</span>
+                    </>
+                  )}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold uppercase ${
+                    PRIORITY_STYLES[incident.priority] || PRIORITY_STYLES.normal
+                  }`}
+                >
+                  {incident.priority}
+                </span>
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                    STATUS_STYLES[incident.status] || STATUS_STYLES.open
+                  }`}
+                >
+                  {incident.status.replace('_', ' ')}
+                </span>
+              </div>
+            </div>
+
+            {incident.tickets && incident.tickets.length > 0 && (
+              <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
+                <p className="text-xs font-medium text-slate-500">
+                  Dispatch ticket sequence
+                </p>
+                {incident.tickets.map((ticket) => {
+                  const isReady = ticket.status === 'ready';
+                  const isBusy = busyTicketId === ticket._id;
+
+                  return (
+                    <div
+                      key={ticket._id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
+                    >
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-900 text-[11px] font-semibold text-white">
+                          {ticket.step}
+                        </span>
+                        <span className="rounded bg-white px-1.5 py-0.5 font-medium uppercase text-slate-700 border border-slate-200">
+                          {ticket.department}
+                        </span>
+                        <span className="font-medium text-slate-800">
+                          {ticket.action}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            TICKET_STATUS_STYLES[ticket.status] ||
+                            TICKET_STATUS_STYLES.locked
+                          }`}
+                        >
+                          {ticket.status}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={!isReady || isBusy}
+                        onClick={() => handleDone(ticket._id)}
+                        className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+                      >
+                        {isBusy ? 'Saving...' : ticket.status === 'done' ? 'Done' : 'Mark done'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}

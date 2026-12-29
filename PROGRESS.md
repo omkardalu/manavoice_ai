@@ -50,14 +50,14 @@
 - [x] 5.3 All done sets incident to `awaiting_verification`
 
 - [x] AI check: tests pass (command and result: `npm --prefix server test` -> 9 files, 43 tests passed)
-- [ ] My check: confirmed locked rejection and ticket sequence
+- [x] My check: confirmed locked rejection and ticket sequence
 
 ## Stage 6: Dashboard
-- [ ] 6.1 `GET /api/incidents` returns incidents with tickets
-- [ ] 6.2 Dashboard sorted critical first with landmark, households, priority, status, ticket sequence, done buttons
-- [ ] 6.3 Socket.IO `incident:updated` on every change; refetch on reconnect
+- [x] 6.1 `GET /api/incidents` returns incidents with tickets
+- [x] 6.2 Dashboard sorted critical first with landmark, households, priority, status, ticket sequence, done buttons
+- [x] 6.3 Socket.IO `incident:updated` on every change; refetch on reconnect
 
-- [ ] AI check: tests pass (command and result: ___)
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 10 files, 45 tests passed; `npm --prefix client run build` -> succeeded)
 - [ ] My check: report from one tab appeared in another without refresh
 
 ## Stage 7: Voice
