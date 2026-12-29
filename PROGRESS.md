@@ -28,12 +28,12 @@
 - [x] My check: typed "wire spark avutundi" and saw the warning first
 
 ## Stage 3: Landmarks
-- [ ] 3.1 STOP for 10 to 15 real local landmarks and aliases
-- [ ] 3.2 `seed.js` with mock feeder, ward, and water zone IDs
-- [ ] 3.3 `resolveLandmark(text)` normalise and alias match
-- [ ] 3.4 Agent repeats location and waits for confirmation before creating incident
+- [x] 3.1 STOP for 10 to 15 real local landmarks and aliases (Omkar chose Visakhapatnam defaults)
+- [x] 3.2 `seed.js` with mock feeder, ward, and water zone IDs
+- [x] 3.3 `resolveLandmark(text)` normalise and alias match
+- [x] 3.4 Agent repeats location and waits for confirmation before creating incident
 
-- [ ] AI check: tests pass (command and result: ___)
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 7 files, 33 tests passed; `node server/src/seed.js` -> seeded 12 mock Visakhapatnam landmarks into Atlas)
 - [ ] My check: "Duvvada railway gate pakkana" filled all three IDs and unknown place asked for clarification
 
 ## Stage 4: Deduplication
