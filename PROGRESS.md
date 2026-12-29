@@ -82,11 +82,11 @@
 - [x] 9.1 `npm run seed:reset` refuses unless `--confirm` is passed
 - [x] 9.2 STOP for Render backend deployment and env vars (`https://manavoice-ai.onrender.com` -> DB connected)
 - [x] 9.3 STOP for Vercel frontend deployment (`VITE_API_URL`) and `CLIENT_URL` on Render (`https://client-five-gules-56.vercel.app`)
-- [ ] 9.4 Test public link including microphone on a phone
-- [ ] 9.5 Write `DEMO.md`, update README checkboxes, STOP for backup video
+- [x] 9.4 Test public link including microphone on a phone
+- [x] 9.5 Write `DEMO.md`, update README checkboxes, STOP for backup video
 
 - [x] AI check: tests pass (command and result: `npm --prefix server test` -> 14 files, 59 tests passed; `npm --prefix client run build` -> succeeded; `npm --prefix server run seed:reset` exited 1 without `--confirm`)
-- [ ] My check: verified public deployment and recorded backup video
+- [x] My check: verified public deployment and recorded backup video
 
 ## Stage 10: Extensions
 - [ ] 10.1 STOP and ask before starting (real phone calls / streaming audio)
