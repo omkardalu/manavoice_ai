@@ -126,6 +126,15 @@ export async function getDepartments() {
   return data.departments || [];
 }
 
+export async function getSession(callerId) {
+  const res = await fetch(`${API_URL}/api/session/${encodeURIComponent(callerId)}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Failed to load session (${res.status})`);
+  }
+  return data;
+}
+
 export async function assignIncidentLocation({ incidentId, landmarkId }) {
   const res = await fetch(`${API_URL}/api/incidents/${incidentId}/location`, {
     method: 'PATCH',

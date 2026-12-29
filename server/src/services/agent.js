@@ -135,6 +135,11 @@ export const UPDATE_SITUATION_TOOL = {
           ['location', { type: Type.STRING }],
         ]),
       },
+      nextFact: {
+        type: Type.STRING,
+        description:
+          'The id of the still-unknown fact you are asking about next (from the list provided).',
+      },
       reply: { type: Type.STRING, description: 'Reply to the caller' },
     },
     required: ['reply'],
@@ -277,11 +282,13 @@ export function buildTriagePrompt({
   lang,
   safetyAdvice,
   nextQuestion,
+  unknownFacts,
   summary,
   stage,
   danger,
   incidentCreated,
   nextSteps,
+  memoryText,
 }) {
   const parts = [
     'You are ManaVoice AI, a calm civic utility helpline assistant for Visakhapatnam.',
@@ -293,7 +300,9 @@ export function buildTriagePrompt({
     `Include this approved safety advice exactly, word for word: "${safetyAdvice}". Do not add any other safety advice.`,
     'Never ask for pin codes or feeder IDs. Never invent an ETA or status update, and never invent a department or helpline number.',
     'Say "report logged for the team" — never say a department was contacted.',
+    'If the caller asks a question, answer it from the stored memory data first (never invent an ETA), then continue.',
     'Ask only one question in the whole reply.',
+    `Complaint memory (use it; never ask a fact already known or already asked): ${memoryText || '{}'}`,
   ];
 
   if (stage === 'confirm') {
@@ -312,9 +321,22 @@ export function buildTriagePrompt({
     if (danger && incidentCreated) {
       parts.push('Say briefly that their report is registered and a ticket is created.');
     }
-    parts.push(
-      `Then ask exactly this one question: "${nextQuestion}". Do not ask anything else.`
-    );
+    if (Array.isArray(unknownFacts) && unknownFacts.length > 0) {
+      const list = unknownFacts.map((f) => ({
+        fact: f.id,
+        exampleQuestion: f.question[lang] || f.question.tenglish,
+      }));
+      parts.push(
+        `Still-unknown facts in priority order: ${JSON.stringify(list)}.`
+      );
+      parts.push(
+        'Pick the most relevant still-unknown fact for what the caller just said, word ONE natural question about it in your own words, and call updateSituation with nextFact set to that fact id and reply set to your full reply. Do not ask any fact already in the memory situation or already asked.'
+      );
+    } else {
+      parts.push(
+        `Then ask one natural question about: ${nextQuestion || 'what else is relevant'}. Do not ask anything else.`
+      );
+    }
   }
 
   return parts.join(' ');
@@ -325,9 +347,13 @@ export async function generateTriageReply({
   history = [],
   text,
   context,
+  memoryText,
 }) {
   const client = llmClient || createGeminiClient();
-  const systemInstruction = buildTriagePrompt(context);
+  const systemInstruction = buildTriagePrompt({
+    ...context,
+    memoryText: memoryText ?? context.memoryText,
+  });
   const contents = buildContents(history, text);
   const response = await client.generateContent({
     contents,
@@ -343,10 +369,18 @@ export async function generateTriageReply({
       typeof update.args?.reply === 'string' && update.args.reply.trim()
         ? update.args.reply.trim()
         : extractText(response);
-    return { reply, situation: checked.ok ? checked.value : null };
+    const nextFact =
+      typeof update.args?.nextFact === 'string' && update.args.nextFact.trim()
+        ? update.args.nextFact.trim()
+        : null;
+    return {
+      reply,
+      situation: checked.ok ? checked.value : null,
+      nextFact,
+    };
   }
 
-  return { reply: extractText(response), situation: null };
+  return { reply: extractText(response), situation: null, nextFact: null };
 }
 
 export async function runAgentTurn({
@@ -354,14 +388,18 @@ export async function runAgentTurn({
   messages = [],
   llmClient,
   onCreateIncident,
+  memoryText,
 }) {
   const client = llmClient || createGeminiClient();
   const contents = buildContents(messages, text);
   const tools = [{ functionDeclarations: [CREATE_INCIDENT_TOOL] }];
+  const systemInstruction = memoryText
+    ? `${SYSTEM_PROMPT} Complaint memory (use it; never ask a fact already known): ${memoryText}`
+    : SYSTEM_PROMPT;
 
   const firstResponse = await client.generateContent({
     contents,
-    systemInstruction: SYSTEM_PROMPT,
+    systemInstruction,
     tools,
   });
 
@@ -424,7 +462,7 @@ export async function runAgentTurn({
 
     const secondResponse = await client.generateContent({
       contents: followUpContents,
-      systemInstruction: SYSTEM_PROMPT,
+      systemInstruction,
       tools,
     });
     reply = extractText(secondResponse);

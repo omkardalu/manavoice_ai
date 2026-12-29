@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { sendTurn, sendVoiceTurn } from '../api.js';
+import { getSession, sendTurn, sendVoiceTurn } from '../api.js';
 
 const MAX_RECORD_SECONDS = 28;
 
@@ -49,6 +49,28 @@ export default function Caller() {
 
   useEffect(() => {
     window.localStorage.setItem('manavoice_caller_id', callerId);
+  }, [callerId]);
+
+  useEffect(() => {
+    let active = true;
+    if (!callerId.trim()) return undefined;
+    getSession(callerId.trim())
+      .then((data) => {
+        if (!active) return;
+        if (Array.isArray(data.messages) && data.messages.length > 0) {
+          setMessages(
+            data.messages.map((m) => ({ role: m.role, text: m.text }))
+          );
+        } else {
+          setMessages([]);
+        }
+      })
+      .catch(() => {
+        // A brand new caller has no server session yet.
+      });
+    return () => {
+      active = false;
+    };
   }, [callerId]);
 
   useEffect(() => {
@@ -245,7 +267,7 @@ export default function Caller() {
           onClick={handleNewCaller}
           className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
         >
-          New caller
+          New call
         </button>
       </div>
 

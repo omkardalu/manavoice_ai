@@ -2,6 +2,101 @@ import { SAFETY_WARNING_TE } from './safety.js';
 
 export const MAX_NON_DANGER_QUESTIONS = 3;
 
+export const SITUATION_FIELD_PRIORITY = [
+  'injured',
+  'trapped',
+  'electricityNearWater',
+  'liveWire',
+  'gasLeak',
+  'fire',
+  'flooding',
+  'fallenTree',
+  'pipeBurst',
+  'blockedDrain',
+  'powerOut',
+  'sparking',
+  'fallenPole',
+  'canalBreach',
+  'roadDamage',
+  'garbage',
+  'deadAnimal',
+];
+
+export const SITUATION_FIELD_QUESTIONS = {
+  injured: {
+    te: 'ఎవరికైనా గాయం అయ్యిందా?',
+    tenglish: 'Evarikaina gayam ayyinda?',
+  },
+  trapped: {
+    te: 'ఎవరైనా చిక్కుకున్నారా?',
+    tenglish: 'Evaraina chikkukunnara?',
+  },
+  electricityNearWater: {
+    te: 'నీటి దగ్గర కరెంట్ ఉందా?',
+    tenglish: 'Neeti daggara current unda?',
+  },
+  liveWire: {
+    te: 'కరెంట్ తీగ కింద పడి ఉందా?',
+    tenglish: 'Current wire kinda padi unda?',
+  },
+  gasLeak: {
+    te: 'గ్యాస్ లీక్ ఉందా?',
+    tenglish: 'Gas leak unda?',
+  },
+  fire: {
+    te: 'మంట కనిపిస్తోందా?',
+    tenglish: 'Manta kanipistonda?',
+  },
+  flooding: {
+    te: 'నీరు ఎక్కువగా నిలిచిందా?',
+    tenglish: 'Neeru ekkuvaga nilichinda?',
+  },
+  fallenTree: {
+    te: 'చెట్టు పడిపోయిందా?',
+    tenglish: 'Chettu padipoyinda?',
+  },
+  pipeBurst: {
+    te: 'పైపు పగిలిందా?',
+    tenglish: 'Pipe pagilinda?',
+  },
+  blockedDrain: {
+    te: 'డ్రెయిన్ బ్లాక్ అయిందా?',
+    tenglish: 'Drain block ayyinda?',
+  },
+  powerOut: {
+    te: 'కరెంట్ లేదా?',
+    tenglish: 'Current leda?',
+  },
+  sparking: {
+    te: 'స్పార్క్ అవుతోందా?',
+    tenglish: 'Spark avutonda?',
+  },
+  fallenPole: {
+    te: 'స్తంభం పడిపోయిందా?',
+    tenglish: 'Sthambham padipoyinda?',
+  },
+  canalBreach: {
+    te: 'కాలువ గట్టు తెగిందా?',
+    tenglish: 'Kaaluva gattu theginda?',
+  },
+  roadDamage: {
+    te: 'రోడ్డు పాడైందా?',
+    tenglish: 'Road paadinda?',
+  },
+  garbage: {
+    te: 'చెత్త ఉందా?',
+    tenglish: 'Chetta unda?',
+  },
+  deadAnimal: {
+    te: 'చనిపోయిన జంతువు ఉందా?',
+    tenglish: 'Chanipoyina janthuvu unda?',
+  },
+};
+
+export function situationFactId(field) {
+  return `situation_${field}`;
+}
+
 export const DANGER_TYPES = new Set(['live_wire_water', 'fallen_pole']);
 
 export const TRIAGE_FACTS = {

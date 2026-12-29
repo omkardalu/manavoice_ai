@@ -249,6 +249,17 @@ export function applyFactAnswerToSituation(situation, factId, answerText) {
   const s = { ...emptySituation(), ...(situation || {}) };
   const yesNo = answerToYesNo(answerText);
 
+  if (typeof factId === 'string' && factId.startsWith('situation_')) {
+    const field = factId.slice('situation_'.length);
+    if (SITUATION_FIELDS.includes(field) && yesNo !== 'unknown') {
+      s[field] = yesNo;
+    }
+    if (answerText) {
+      s.notes = `${s.notes ? `${s.notes} | ` : ''}${String(answerText).slice(0, 200)}`;
+    }
+    return s;
+  }
+
   const mapping = {
     anyone_hurt: 'injured',
     water_touching_wire: 'electricityNearWater',

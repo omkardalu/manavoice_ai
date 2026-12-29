@@ -5,6 +5,7 @@ import { getDbStatus as defaultGetDbStatus } from './db.js';
 import { createDepartmentsRouter } from './routes/departments.js';
 import { createIncidentsRouter } from './routes/incidents.js';
 import { createLandmarksRouter } from './routes/landmarks.js';
+import { createSessionRouter } from './routes/session.js';
 import { createTurnRouter } from './routes/turn.js';
 import { createTicketsRouter } from './routes/tickets.js';
 import { createVoiceRouter } from './routes/voice.js';
@@ -48,6 +49,7 @@ export function createApp({
   const limiter = createRateLimiter(rateLimit);
   const adminOnly = requireAdmin(adminKey);
 
+  app.use('/api/session', createSessionRouter());
   app.use(
     '/api/turn',
     limiter,

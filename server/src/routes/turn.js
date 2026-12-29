@@ -44,7 +44,15 @@ import {
 } from '../services/replies.js';
 import { detectHazard, SAFETY_WARNING_TE } from '../services/safety.js';
 import {
+  addWarning,
+  buildMemory,
+  emptyMemory,
+  memoryPromptText,
+} from '../services/memory.js';
+import {
   MAX_NON_DANGER_QUESTIONS,
+  SITUATION_FIELD_PRIORITY,
+  SITUATION_FIELD_QUESTIONS,
   TRIAGE_FACTS,
   URGENT_DANGER_WARNING,
   detectDanger,
@@ -53,6 +61,7 @@ import {
   isDangerType,
   isValidFact,
   nextUnknownFact,
+  situationFactId,
 } from '../services/triage.js';
 
 const CONFIRM_YES = new Set([
@@ -224,6 +233,113 @@ export async function processTextTurn({
   }
   const lang = session.language || 'tenglish';
   session.situation = mergeSituation(session.situation || emptySituation(), {});
+  session.memory = session.memory || emptyMemory();
+
+  function recordWarning(key) {
+    session.memory = {
+      ...emptyMemory(),
+      ...(session.memory || {}),
+      warningsGiven: addWarning(session.memory, key),
+    };
+  }
+
+  function syncMemory(lastUserText) {
+    session.memory = buildMemory({
+      previous: session.memory,
+      situation: session.situation,
+      draft: plainDraft(session.draft),
+      triage: plainTriage(session.triage),
+      incidentId: session.incidentId,
+      lastUserText,
+    });
+  }
+
+  function resetComplaint() {
+    resetTriage(session);
+    clearDraft(session);
+    session.situation = emptySituation();
+    session.memory = emptyMemory();
+    session.safetyWarned = false;
+    session.incidentId = null;
+  }
+
+  function finishComplaintReset() {
+    const keepIncidentId = session.incidentId;
+    resetTriage(session);
+    clearDraft(session);
+    session.situation = emptySituation();
+    session.safetyWarned = false;
+    session.memory = { ...emptyMemory(), incidentId: keepIncidentId };
+  }
+
+  async function buildMemoryForPrompt() {
+    let incidentExtra = {};
+    if (session.incidentId) {
+      const incident = await Incident.findById(session.incidentId)
+        .select('status etaMinutes landmarkText')
+        .lean();
+      if (incident) {
+        incidentExtra = {
+          incidentStatus: incident.status,
+          etaMinutes: incident.etaMinutes,
+          incidentLandmark: incident.landmarkText,
+        };
+      }
+    }
+    return memoryPromptText(session.memory, incidentExtra);
+  }
+
+  function detectCallerQuestion(value) {
+    const raw = String(value || '');
+    if (/[?？]/.test(raw)) return true;
+    return (
+      /\b(when|eppudu|entha\s*sepu|how\s*long|status|who|evaru|what\s*happens|how\s*many\s*(minutes|hours))\b/i.test(
+        raw
+      ) || /ఎప్పుడు|ఎంత\s*సేపు|ఎవరు|ఏమవుతుంది|స్థితి/.test(raw)
+    );
+  }
+
+  async function storedAnswerForQuestion() {
+    if (session.incidentId) {
+      const incident = await Incident.findById(session.incidentId).lean();
+      if (incident) {
+        if (lang === 'te') {
+          return `మీ రిపోర్ట్ స్థితి: ${incident.status}. అంచనా సమయం (మాక్): ${incident.etaMinutes} నిమిషాలు.`;
+        }
+        return `Mee report status: ${incident.status}. Mock ETA: ${incident.etaMinutes} min.`;
+      }
+    }
+    if (lang === 'te') {
+      return 'ఇంకా రిపోర్ట్ నమోదు కాలేదు. టికెట్ తయారైన తర్వాత సమయం చెబుతాను.';
+    }
+    return 'Inka report register kaledu. Ticket create ayinaka time cheptanu.';
+  }
+
+  function buildUnknownFacts(type, facts = {}, askedFacts = [], options = {}) {
+    const { includeSituation = true, limit = Infinity } = options;
+    const candidates = [];
+    for (const item of TRIAGE_FACTS[type] || []) {
+      if (facts[item.id] === undefined && !askedFacts.includes(item.id)) {
+        candidates.push({ id: item.id, question: item.question });
+      }
+    }
+    if (includeSituation) {
+      for (const field of SITUATION_FIELD_PRIORITY) {
+        const id = situationFactId(field);
+        if (
+          (session.situation || {})[field] === 'unknown' &&
+          !askedFacts.includes(id) &&
+          !candidates.some((c) => c.id === id)
+        ) {
+          const question = SITUATION_FIELD_QUESTIONS[field];
+          if (question) {
+            candidates.push({ id, question });
+          }
+        }
+      }
+    }
+    return candidates.slice(0, limit);
+  }
 
   const hazardNow = detectHazard(text) || detectDanger(text);
   const firstHazard = hazardNow && !session.safetyWarned;
@@ -267,6 +383,7 @@ export async function processTextTurn({
     if (incidentId) {
       session.incidentId = incidentId;
     }
+    syncMemory(text);
     await session.save();
     return {
       reply,
@@ -288,6 +405,7 @@ export async function processTextTurn({
       session.triage = { ...emptyTriage(), danger: true };
     } else {
       session.triage = { ...emptyTriage(), danger: true, stage: 'collecting' };
+      recordWarning('urgent_danger');
       const question =
         lang === 'te'
           ? 'ఇది ఎక్కడ జరిగింది? దగ్గరలో ఉన్న ల్యాండ్‌మార్క్ చెప్పండి.'
@@ -359,33 +477,41 @@ export async function processTextTurn({
       ? URGENT_DANGER_WARNING[lang] || URGENT_DANGER_WARNING.tenglish
       : getSafetyAdvice(context.type, lang);
 
+    recordWarning(hazardNow ? 'urgent_danger' : context.type || 'general');
+
     let geminiText = '';
+    let nextFact = null;
     try {
+      const memoryText = await buildMemoryForPrompt();
       const generated = await generateTriageReply({
         llmClient,
         history: history(),
         text,
+        memoryText,
         context: { ...context, lang, safetyAdvice: advice },
       });
       geminiText =
         typeof generated === 'string' ? generated : generated?.reply || '';
-      if (generated && typeof generated === 'object' && generated.situation) {
-        session.situation = mergeSituation(
-          session.situation || emptySituation(),
-          generated.situation
-        );
-        if (isLifeDanger(session.situation)) {
-          if (session.triage?.stage || session.triage?.type) {
-            session.triage.danger = true;
-          }
-          if (session.incidentId) {
-            const inc = await Incident.findById(session.incidentId);
-            if (inc) {
-              inc.situation = session.situation;
-              inc.priority = 'critical';
-              inc.etaMinutes = getMockEtaMinutes('critical');
-              await inc.save();
-              await syncTicketsForIncident(inc);
+      if (generated && typeof generated === 'object') {
+        if (generated.nextFact) nextFact = generated.nextFact;
+        if (generated.situation) {
+          session.situation = mergeSituation(
+            session.situation || emptySituation(),
+            generated.situation
+          );
+          if (isLifeDanger(session.situation)) {
+            if (session.triage?.stage || session.triage?.type) {
+              session.triage.danger = true;
+            }
+            if (session.incidentId) {
+              const inc = await Incident.findById(session.incidentId);
+              if (inc) {
+                inc.situation = session.situation;
+                inc.priority = 'critical';
+                inc.etaMinutes = getMockEtaMinutes('critical');
+                await inc.save();
+                await syncTicketsForIncident(inc);
+              }
             }
           }
         }
@@ -412,17 +538,20 @@ export async function processTextTurn({
         const locationName = session.draft?.landmarkText
           ? `${session.draft.landmarkText} — `
           : '';
-        geminiText = `${locationName}${context.nextQuestion || ''}`;
+        const fallbackQ =
+          context.fallbackQuestion || context.nextQuestion || '';
+        geminiText = `${locationName}${fallbackQ}`;
       }
     }
 
     const clean = (geminiText || '').trim();
-    if (!clean) return advice;
+    let reply = clean || advice;
     if (dangerNow) {
-      return clean.startsWith(advice) ? clean : `${advice} ${clean}`;
+      reply = reply.startsWith(advice) ? reply : `${advice} ${reply}`;
+    } else if (!reply.includes(advice)) {
+      reply = `${advice} ${reply}`;
     }
-    if (clean.includes(advice)) return clean;
-    return `${advice} ${clean}`;
+    return { reply, nextFact };
   }
 
   async function persistTriageAnswers(incident, type, facts) {
@@ -531,6 +660,36 @@ export async function processTextTurn({
       triage.danger = true;
     }
 
+    const askQuestion = async ({ danger, incidentCreated }) => {
+      const remainingBudget = Math.max(
+        0,
+        MAX_NON_DANGER_QUESTIONS - (triage.questionCount || 0)
+      );
+      const candidates = buildUnknownFacts(type, facts, triage.askedFacts, {
+        includeSituation: !danger,
+        limit: danger ? Infinity : remainingBudget,
+      });
+      if (!candidates.length) return null;
+      const fallback = candidates[0];
+      const result = await triageReply({
+        type,
+        stage: 'question',
+        unknownFacts: candidates,
+        fallbackQuestion: fallback.question[lang] || fallback.question.tenglish,
+        danger,
+        incidentCreated,
+      });
+      if (session.triage?.danger) triage.danger = true;
+      const chosen =
+        (result.nextFact && candidates.find((c) => c.id === result.nextFact)) ||
+        fallback;
+      triage.lastAskedFact = chosen.id;
+      triage.askedFacts = [...triage.askedFacts, chosen.id];
+      triage.questionCount = (triage.questionCount || 0) + 1;
+      session.triage = triage;
+      return result.reply;
+    };
+
     if (triage.danger) {
       let incidentCreated = Boolean(session.incidentId);
       if (!session.incidentId && locationKnown) {
@@ -538,22 +697,10 @@ export async function processTextTurn({
         incidentCreated = Boolean(created);
       }
 
-      const next = nextUnknownFact(type, facts, triage.askedFacts);
-      if (next) {
-        triage.lastAskedFact = next.id;
-        triage.askedFacts = [...triage.askedFacts, next.id];
-        triage.questionCount = (triage.questionCount || 0) + 1;
-        session.triage = triage;
-        return triageReply({
-          type,
-          stage: 'question',
-          nextQuestion: next.question[lang] || next.question.tenglish,
-          danger: true,
-          incidentCreated,
-        });
-      }
+      const asked = await askQuestion({ danger: true, incidentCreated });
+      if (asked) return asked;
 
-      const reply = await triageReply({
+      const result = await triageReply({
         type,
         stage: 'danger_summary',
         summary: summaryText(type, facts),
@@ -563,9 +710,8 @@ export async function processTextTurn({
         danger: true,
         incidentCreated,
       });
-      resetTriage(session);
-      clearDraft(session);
-      return reply;
+      finishComplaintReset();
+      return result.reply;
     }
 
     const goToConfirm = () => {
@@ -574,31 +720,46 @@ export async function processTextTurn({
       session.draft = { ...draft, awaiting: 'summary_confirm' };
     };
 
-    const next =
-      triage.questionCount < MAX_NON_DANGER_QUESTIONS
-        ? nextUnknownFact(type, facts, triage.askedFacts)
-        : null;
-
-    if (!next) {
-      goToConfirm();
-      return triageReply({
-        type,
-        stage: 'confirm',
-        summary: summaryText(type, facts),
+    if (triage.questionCount < MAX_NON_DANGER_QUESTIONS) {
+      const asked = await askQuestion({
         danger: false,
+        incidentCreated: Boolean(session.incidentId),
       });
+      if (asked) return asked;
     }
 
-    triage.lastAskedFact = next.id;
-    triage.askedFacts = [...triage.askedFacts, next.id];
-    triage.questionCount = (triage.questionCount || 0) + 1;
-    session.triage = triage;
-    return triageReply({
+    goToConfirm();
+    const result = await triageReply({
       type,
-      stage: 'question',
-      nextQuestion: next.question[lang] || next.question.tenglish,
+      stage: 'confirm',
+      summary: summaryText(type, facts),
       danger: false,
     });
+    return result.reply;
+  }
+
+  async function isDifferentComplaint(value) {
+    const matched = await resolveLandmark(value);
+    const draft = plainDraft(session.draft);
+    const triage = plainTriage(session.triage);
+    if (
+      matched.status === 'matched' &&
+      draft.landmarkId &&
+      String(matched.landmark._id) !== String(draft.landmarkId)
+    ) {
+      return true;
+    }
+    const fbType = classifyIncidentTypeFallback(value);
+    if (fbType && triage.type && fbType !== triage.type && fbType !== 'other') {
+      return true;
+    }
+    return false;
+  }
+
+  if (session.triage?.stage || session.draft?.awaiting) {
+    if (await isDifferentComplaint(text)) {
+      resetComplaint();
+    }
   }
 
   // 2. Pending confirmation of a geocoded location
@@ -612,8 +773,7 @@ export async function processTextTurn({
       const location = locationFromDraft(draft);
 
       if (!location) {
-        resetTriage(session);
-        clearDraft(session);
+        resetComplaint();
         return replyWith(landmarkMissingReply(lang));
       }
 
@@ -630,8 +790,7 @@ export async function processTextTurn({
     }
 
     if (confirmation === 'no') {
-      resetTriage(session);
-      clearDraft(session);
+      resetComplaint();
       return replyWith(deniedLandmarkReply(lang));
     }
 
@@ -661,6 +820,7 @@ export async function processTextTurn({
         messages: history(),
         llmClient,
         onCreateIncident: handleCreateIncident,
+        memoryText: await buildMemoryForPrompt(),
       });
     } catch (err) {
       console.error('Agent error, using deterministic fallback:', err.message);
@@ -766,8 +926,7 @@ export async function processTextTurn({
     await persistTriageAnswers(incident, type, triage.facts || {});
     session.incidentId = incident._id;
     emitUpdate(incident._id);
-    resetTriage(session);
-    clearDraft(session);
+    finishComplaintReset();
     const reply = needsReviewCreatedReply(lang, {
       landmarkText: exactWords,
       etaMinutes: incident.etaMinutes,
@@ -783,8 +942,13 @@ export async function processTextTurn({
   ) {
     const triage = plainTriage(session.triage);
     const facts = { ...triage.facts };
+    const callerQuestion = detectCallerQuestion(text);
+    let storedPrefix = '';
 
-    if (triage.lastAskedFact && facts[triage.lastAskedFact] === undefined) {
+    if (callerQuestion) {
+      storedPrefix = await storedAnswerForQuestion();
+    } else if (triage.lastAskedFact) {
+      // Always record the latest answer so corrections replace the old value.
       facts[triage.lastAskedFact] = text;
       session.situation = applyFactAnswerToSituation(
         session.situation || emptySituation(),
@@ -798,7 +962,7 @@ export async function processTextTurn({
     }
     session.triage = triage;
 
-    if (session.incidentId) {
+    if (session.incidentId && !callerQuestion) {
       const inc = await Incident.findById(session.incidentId);
       if (inc) {
         inc.situation = session.situation;
@@ -813,7 +977,7 @@ export async function processTextTurn({
     }
 
     const reply = await advanceTriage();
-    return replyWith(reply, {
+    return replyWith(storedPrefix ? `${storedPrefix} ${reply}` : reply, {
       incidentId: session.incidentId ? session.incidentId.toString() : null,
     });
   }
@@ -833,12 +997,10 @@ export async function processTextTurn({
         false
       );
       if (!created) {
-        resetTriage(session);
-        clearDraft(session);
+        resetComplaint();
         return replyWith(landmarkMissingReply(lang));
       }
-      resetTriage(session);
-      clearDraft(session);
+      finishComplaintReset();
 
       const reply = created.merged
         ? mergedReply(lang, {
@@ -859,8 +1021,7 @@ export async function processTextTurn({
     }
 
     if (confirmation === 'no') {
-      resetTriage(session);
-      clearDraft(session);
+      resetComplaint();
       return replyWith(deniedLandmarkReply(lang));
     }
 
@@ -889,6 +1050,7 @@ export async function processTextTurn({
         messages: history(),
         llmClient,
         onCreateIncident: handleCreateIncident,
+        memoryText: await buildMemoryForPrompt(),
       });
     } catch (err) {
       console.error('Agent error, using deterministic fallback:', err.message);
@@ -907,13 +1069,13 @@ export async function processTextTurn({
         });
         result = { reply, incidentId: null, safety: false };
       } else {
-        const reply = await triageReply({
+        const resultReply = await triageReply({
           type: existingType,
           stage: 'confirm_retry',
           summary: summaryText(existingType, triage.facts || {}),
           danger: false,
         });
-        result = { reply, incidentId: null, safety: false };
+        result = { reply: resultReply.reply, incidentId: null, safety: false };
       }
     }
 
@@ -937,6 +1099,8 @@ export async function processTextTurn({
       }
     }
     const priorDanger = Boolean(plainTriage(session.triage).danger);
+    // A fresh report starts a fresh complaint (new incident reference).
+    session.incidentId = null;
     const incomingSituation = situation
       ? mergeSituation(emptySituation(), situation)
       : deriveSituationFromLegacy(type, factObj);
@@ -973,8 +1137,7 @@ export async function processTextTurn({
     }
 
     if (match.status === 'ambiguous') {
-      resetTriage(session);
-      clearDraft(session);
+      resetComplaint();
       const names = match.matches
         .slice(0, 4)
         .map((m) => m.name)
@@ -1023,6 +1186,17 @@ export async function processTextTurn({
     return askNearbyLandmarkReply(lang);
   }
 
+  // Answer a standalone caller question from stored incident data first.
+  if (
+    !session.triage?.stage &&
+    !session.draft?.awaiting &&
+    detectCallerQuestion(text) &&
+    session.incidentId
+  ) {
+    const stored = await storedAnswerForQuestion();
+    return replyWith(stored);
+  }
+
   // 6. Normal agent turn: extract type, location and any stated facts
   const handleCreateIncident = async ({
     type,
@@ -1047,6 +1221,7 @@ export async function processTextTurn({
       messages: history(),
       llmClient,
       onCreateIncident: handleCreateIncident,
+      memoryText: await buildMemoryForPrompt(),
     });
   } catch (err) {
     console.error('Agent error, using deterministic fallback:', err.message);
