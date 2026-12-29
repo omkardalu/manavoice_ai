@@ -1,7 +1,95 @@
+# ManaVoice AI — Progress
+
+## Stage 0: Setup
+- [x] 0.1 Create layout, `.gitignore`, and `PROGRESS.md`
+- [x] 0.2 Express app with `GET /api/health` and Vite React app with Tailwind displaying health
+- [x] 0.3 STOP for MongoDB Atlas connection string (`MONGODB_URI`)
+- [x] 0.4 Connect in `db.js`; health reports database status
+- [x] 0.5 STOP for GitHub (`gh auth login`), repo setup, confirm `.env` untracked (origin already configured and pushed; `.env` confirmed untracked; `gh` CLI not installed)
+
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 2 files, 5 tests passed; `npm --prefix client run build` -> succeeded; live `/api/health` -> `{"status":"ok","database":"connected"}`)
+- [ ] My check: opened the app page and saw server and database both OK
+
+## Stage 1: Text triage
+- [ ] 1.1 STOP for Gemini API key (`GEMINI_API_KEY`) and current `GEMINI_MODEL`
+- [ ] 1.2 Models and `POST /api/turn` `{callerId, text}` returning `{reply, incidentId, safety}`
+- [ ] 1.3 `agent.js` system prompt and `createIncident(type, landmarkText)` tool with validated arguments
+- [ ] 1.4 Caller page with chat box
+
+- [ ] AI check: tests pass (command and result: ___)
+- [ ] My check: typed "Gajuwaka lo current ledu" and saw a `power_outage` incident created
+
 ## Stage 2: Safety interception
-- [ ] 2.1 Hazard detection
-- [ ] 2.2 Fixed warning
-- [ ] 2.3 Telugu text confirmed
+- [ ] 2.1 `safety.js`: `detectHazard(text) -> boolean`
+- [ ] 2.2 Fixed Telugu warning, priority `critical`, skip intake for that turn
+- [ ] 2.3 STOP to confirm Telugu warning reads naturally
 
 - [ ] AI check: tests pass (command and result: ___)
 - [ ] My check: typed "wire spark avutundi" and saw the warning first
+
+## Stage 3: Landmarks
+- [ ] 3.1 STOP for 10 to 15 real local landmarks and aliases
+- [ ] 3.2 `seed.js` with mock feeder, ward, and water zone IDs
+- [ ] 3.3 `resolveLandmark(text)` normalise and alias match
+- [ ] 3.4 Agent repeats location and waits for confirmation before creating incident
+
+- [ ] AI check: tests pass (command and result: ___)
+- [ ] My check: "Duvvada railway gate pakkana" filled all three IDs and unknown place asked for clarification
+
+## Stage 4: Deduplication
+- [ ] 4.1 `findActiveIncident(type, feederId)` within 6 hours, not `verified`
+- [ ] 4.2 Merge callers, unique `households`, 3+ sets at least `high`, never lower priority
+- [ ] 4.3 Mock ETA by priority (critical 20, high 45, normal 90 min), labelled as mock
+
+- [ ] AI check: tests pass (command and result: ___)
+- [ ] My check: confirmed deduplication and priority behavior
+
+## Stage 5: Parent-child dispatch
+- [ ] 5.1 Ticket templates per incident type
+- [ ] 5.2 Step 1 starts `ready`; `POST /api/tickets/:id/done` rejects locked tickets and unlocks next
+- [ ] 5.3 All done sets incident to `awaiting_verification`
+
+- [ ] AI check: tests pass (command and result: ___)
+- [ ] My check: confirmed locked rejection and ticket sequence
+
+## Stage 6: Dashboard
+- [ ] 6.1 `GET /api/incidents` returns incidents with tickets
+- [ ] 6.2 Dashboard sorted critical first with landmark, households, priority, status, ticket sequence, done buttons
+- [ ] 6.3 Socket.IO `incident:updated` on every change; refetch on reconnect
+
+- [ ] AI check: tests pass (command and result: ___)
+- [ ] My check: report from one tab appeared in another without refresh
+
+## Stage 7: Voice
+- [ ] 7.1 STOP for Sarvam API key (`SARVAM_API_KEY`)
+- [ ] 7.2 Read `docs.sarvam.ai` for STT and TTS formats and limits
+- [ ] 7.3 `speech.js` and `POST /api/voice/turn` reusing text turn logic
+- [ ] 7.4 Push-to-talk button, playback, transcript, text fallback, readable errors
+- [ ] 7.5 STOP to test 10 spoken phrases including noisy ones
+
+- [ ] AI check: tests pass (command and result: ___)
+- [ ] My check: tested 10 spoken phrases and reported results
+
+## Stage 8: Verification
+- [ ] 8.1 "Mark Fixed" button when `awaiting_verification` with in-browser callback per reporter
+- [ ] 8.2 `POST /api/incidents/:id/verify` `{callerId, answer}` classifying yes/no/unclear
+- [ ] 8.3 Any "no" reopens, raises priority, resets tickets; "yes" with no "no" verifies; unclear stays
+
+- [ ] AI check: tests pass (command and result: ___)
+- [ ] My check: confirmed "Ledu, inka raledu" reopens and silence never verifies
+
+## Stage 9: Deploy
+- [ ] 9.1 `npm run seed:reset` refuses unless `--confirm` is passed
+- [ ] 9.2 STOP for Render backend deployment and env vars
+- [ ] 9.3 STOP for Vercel frontend deployment (`VITE_API_URL`) and `CLIENT_URL` on Render
+- [ ] 9.4 Test public link including microphone on a phone
+- [ ] 9.5 Write `DEMO.md`, update README checkboxes, STOP for backup video
+
+- [ ] AI check: tests pass (command and result: ___)
+- [ ] My check: verified public deployment and recorded backup video
+
+## Stage 10: Extensions
+- [ ] 10.1 STOP and ask before starting (real phone calls / streaming audio)
+
+- [ ] AI check: N/A
+- [ ] My check: confirmed whether to proceed
