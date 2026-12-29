@@ -76,16 +76,16 @@
 - [x] 8.3 Any "no" reopens, raises priority, resets tickets; "yes" with no "no" verifies; unclear stays
 
 - [x] AI check: tests pass (command and result: `npm --prefix server test` -> 13 files, 57 tests passed; `npm --prefix client run build` -> succeeded)
-- [ ] My check: confirmed "Ledu, inka raledu" reopens and silence never verifies
+- [x] My check: confirmed "Ledu, inka raledu" reopens and silence never verifies
 
 ## Stage 9: Deploy
-- [ ] 9.1 `npm run seed:reset` refuses unless `--confirm` is passed
+- [x] 9.1 `npm run seed:reset` refuses unless `--confirm` is passed
 - [ ] 9.2 STOP for Render backend deployment and env vars
 - [ ] 9.3 STOP for Vercel frontend deployment (`VITE_API_URL`) and `CLIENT_URL` on Render
 - [ ] 9.4 Test public link including microphone on a phone
 - [ ] 9.5 Write `DEMO.md`, update README checkboxes, STOP for backup video
 
-- [ ] AI check: tests pass (command and result: ___)
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 14 files, 59 tests passed; `npm --prefix client run build` -> succeeded; `npm --prefix server run seed:reset` exited 1 without `--confirm`)
 - [ ] My check: verified public deployment and recorded backup video
 
 ## Stage 10: Extensions
