@@ -19,6 +19,34 @@ const FILLER_WORDS = new Set([
   'లో',
 ]);
 
+const ENGLISH_SUFFIXES = [
+  'daggaraki',
+  'daggara',
+  'deggara',
+  'pakkana',
+  'nunchi',
+  'lone',
+  'loki',
+  'lo',
+  'ki',
+  'ku',
+];
+
+const TELUGU_SUFFIXES = [
+  'లోని',
+  'లోకి',
+  'నుండి',
+  'దగ్గర',
+  'పక్కన',
+  'వద్ద',
+  'లో',
+  'కి',
+  'కు',
+];
+
+const FUZZY_THRESHOLD = 0.82;
+const FUZZY_TIE_EPSILON = 0.02;
+
 export function normalizeText(raw) {
   if (typeof raw !== 'string') {
     return '';
@@ -41,6 +69,64 @@ export function normalizeText(raw) {
   return tokens.join(' ');
 }
 
+// Strips case suffixes glued onto place names, e.g. "Gajuwakalo" -> "gajuwaka",
+// "గాజువాకలో" -> "గాజువాక", "Pendurthiki" -> "pendurthi".
+export function stripAttachedSuffix(token) {
+  if (typeof token !== 'string' || !token) {
+    return '';
+  }
+
+  if (/[\u0C00-\u0C7F]/.test(token)) {
+    for (const suffix of TELUGU_SUFFIXES) {
+      if (token.length > suffix.length + 2 && token.endsWith(suffix)) {
+        return token.slice(0, -suffix.length);
+      }
+    }
+    return token;
+  }
+
+  for (const suffix of ENGLISH_SUFFIXES) {
+    if (token.length >= suffix.length + 4 && token.endsWith(suffix)) {
+      return token.slice(0, -suffix.length);
+    }
+  }
+
+  return token;
+}
+
+function levenshtein(a, b) {
+  const rows = a.length + 1;
+  const cols = b.length + 1;
+  const dp = Array.from({ length: rows }, () => new Array(cols).fill(0));
+
+  for (let i = 0; i < rows; i += 1) dp[i][0] = i;
+  for (let j = 0; j < cols; j += 1) dp[0][j] = j;
+
+  for (let i = 1; i < rows; i += 1) {
+    for (let j = 1; j < cols; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + cost
+      );
+    }
+  }
+
+  return dp[rows - 1][cols - 1];
+}
+
+function similarity(a, b) {
+  if (!a || !b) {
+    return 0;
+  }
+  const maxLen = Math.max(a.length, b.length);
+  if (maxLen === 0) {
+    return 1;
+  }
+  return 1 - levenshtein(a, b) / maxLen;
+}
+
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -53,8 +139,24 @@ function containsPhrase(haystack, phrase) {
   return regex.test(haystack);
 }
 
+function candidatePhrases(landmark) {
+  return [landmark.name, ...(landmark.aliases || [])]
+    .map(normalizeText)
+    .filter(Boolean);
+}
+
 export async function resolveLandmark(text, { landmarks } = {}) {
-  const query = normalizeText(text);
+  const rawQuery = normalizeText(text);
+  if (!rawQuery) {
+    return { status: 'none', matches: [] };
+  }
+
+  const query = rawQuery
+    .split(' ')
+    .map(stripAttachedSuffix)
+    .filter(Boolean)
+    .join(' ');
+
   if (!query) {
     return { status: 'none', matches: [] };
   }
@@ -68,9 +170,7 @@ export async function resolveLandmark(text, { landmarks } = {}) {
   const phraseMatches = [];
 
   for (const lm of allLandmarks) {
-    const candidates = [lm.name, ...(lm.aliases || [])]
-      .map(normalizeText)
-      .filter(Boolean);
+    const candidates = candidatePhrases(lm);
 
     if (candidates.some((c) => c === query)) {
       exactMatches.push(lm);
@@ -109,12 +209,9 @@ export async function resolveLandmark(text, { landmarks } = {}) {
   }
 
   // Check if query is a partial phrase inside multiple or single landmark names/aliases
-  const reverseMatches = allLandmarks.filter((lm) => {
-    const candidates = [lm.name, ...(lm.aliases || [])]
-      .map(normalizeText)
-      .filter(Boolean);
-    return candidates.some((c) => containsPhrase(c, query));
-  });
+  const reverseMatches = allLandmarks.filter((lm) =>
+    candidatePhrases(lm).some((c) => containsPhrase(c, query))
+  );
 
   if (reverseMatches.length === 1) {
     return { status: 'matched', landmark: reverseMatches[0] };
@@ -123,5 +220,46 @@ export async function resolveLandmark(text, { landmarks } = {}) {
     return { status: 'ambiguous', matches: reverseMatches };
   }
 
-  return { status: 'none', matches: [] };
+  // Tolerate small spelling/transliteration differences (e.g. Gajuvaka,
+  // Duvada, maddilapale) without guessing when two places are equally close.
+  const queryTokens = query.split(' ');
+  const fuzzyMatches = [];
+
+  for (const lm of allLandmarks) {
+    const candidates = candidatePhrases(lm);
+    let best = 0;
+
+    for (const c of candidates) {
+      const cTokens = c.split(' ');
+      const n = cTokens.length;
+      if (n === 0 || queryTokens.length < n) {
+        continue;
+      }
+      for (let i = 0; i + n <= queryTokens.length; i += 1) {
+        const window = queryTokens.slice(i, i + n).join(' ');
+        const score = similarity(window, c);
+        if (score > best) {
+          best = score;
+        }
+      }
+    }
+
+    if (best >= FUZZY_THRESHOLD) {
+      fuzzyMatches.push({ landmark: lm, score: best });
+    }
+  }
+
+  if (fuzzyMatches.length === 0) {
+    return { status: 'none', matches: [] };
+  }
+
+  const maxScore = Math.max(...fuzzyMatches.map((m) => m.score));
+  const top = fuzzyMatches
+    .filter((m) => m.score >= maxScore - FUZZY_TIE_EPSILON)
+    .map((m) => m.landmark);
+
+  if (top.length === 1) {
+    return { status: 'matched', landmark: top[0] };
+  }
+  return { status: 'ambiguous', matches: top };
 }

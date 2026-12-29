@@ -476,4 +476,26 @@ describe('POST /api/turn', () => {
     expect(second.body.incidentId).toBeTruthy();
     expect(second.body.reply).toMatch(/నమోదు/);
   });
+
+  it('retries landmark lookup on the full caller text when the LLM extracts a wrong place', async () => {
+    const mockGenerateContent = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockCreateIncidentCall('power_outage', 'Atlantis Underwater Mall')
+      );
+
+    const app = createApp({
+      llmClient: { generateContent: mockGenerateContent },
+    });
+
+    const res = await request(app).post('/api/turn').send({
+      callerId: 'retry-c1',
+      text: 'Duvvada railway gate pakkana current ledu',
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.incidentId).toBeNull();
+    expect(res.body.reply).toContain('Duvvada Railway Gate');
+    expect(await Incident.countDocuments()).toBe(0);
+  });
 });

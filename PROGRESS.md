@@ -100,8 +100,13 @@
 - [x] AI check: tests pass (command and result: `npm --prefix server test` -> 16 files, 82 tests passed; `npm --prefix client run build` -> succeeded)
 - [ ] My check: pending
 
-## Stage 11: Real landmark and feeder data
-- [ ] 11.1 STOP for real Visakhapatnam landmark, APEPDCL feeder, GVMC ward and water-zone data
+## Stage 11: Landmark recognition and coverage
+- [x] 11.1 Resolver: attached suffix stripping (Gajuwakalo, గాజువాకలో) and fuzzy matching, ambiguity preserved
+- [x] 11.2 Expand Visakhapatnam landmark seed list with English, Tenglish and Telugu aliases
+- [x] 11.3 Agent robustness: retry landmark lookup on the full caller text and prompt guidance
+
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 16 files, 86 tests passed; `npm --prefix client run build` -> succeeded)
+- [ ] My check: pending
 
 ## Stage 12: Extensions
 - [ ] 12.1 STOP and ask before starting (real phone calls / streaming audio)

@@ -25,9 +25,13 @@ afterAll(async () => {
 });
 
 describe('seedLandmarks', () => {
-  it('seeds 12 Visakhapatnam landmarks with clearly mock IDs and is idempotent', async () => {
-    expect(LANDMARKS.length).toBeGreaterThanOrEqual(10);
-    expect(LANDMARKS.length).toBeLessThanOrEqual(15);
+  it('seeds a broad Visakhapatnam landmark list with clearly mock IDs and is idempotent', async () => {
+    expect(LANDMARKS.length).toBeGreaterThanOrEqual(40);
+
+    const names = LANDMARKS.map((l) => l.name);
+    expect(new Set(names).size).toBe(names.length);
+    const feederIds = LANDMARKS.map((l) => l.feederId);
+    expect(new Set(feederIds).size).toBe(feederIds.length);
 
     const count1 = await Landmark.countDocuments();
     expect(count1).toBe(LANDMARKS.length);
@@ -83,5 +87,59 @@ describe('landmarks service', () => {
     const result = await resolveLandmark('Atlantis Underwater Mall');
     expect(result.status).toBe('none');
     expect(result.matches).toEqual([]);
+  });
+
+  it('matches place names with attached Tenglish and Telugu case suffixes', async () => {
+    const cases = [
+      ['Gajuwakalo current ledu', 'Gajuwaka Junction'],
+      ['గాజువాకలో కరెంట్ లేదు', 'Gajuwaka Junction'],
+      ['Duvvadalo current ledu', 'Duvvada Railway Gate'],
+      ['maddilapalelo water leak', 'Maddilapalem Bus Stand'],
+      ['Pendurthiki current ledu', 'Pendurthi Railway Station'],
+      ['MVP colony lo water leak', 'MVP Colony Sector 4'],
+      ['గాజువాకలోని కరెంట్ సమస్య', 'Gajuwaka Junction'],
+    ];
+
+    for (const [phrase, expected] of cases) {
+      const result = await resolveLandmark(phrase);
+      expect(result.status, phrase).toBe('matched');
+      expect(result.landmark.name, phrase).toBe(expected);
+    }
+  });
+
+  it('matches small spelling variations without guessing between close places', async () => {
+    const gaju = await resolveLandmark('Gajuvaka lo current ledu');
+    expect(gaju.status).toBe('matched');
+    expect(gaju.landmark.name).toBe('Gajuwaka Junction');
+
+    const duvvada = await resolveLandmark('Duvada railway gate pakkana');
+    expect(duvvada.status).toBe('matched');
+    expect(duvvada.landmark.name).toBe('Duvvada Railway Gate');
+
+    const stillUnknown = await resolveLandmark('Atlantis Underwater Mall');
+    expect(stillUnknown.status).toBe('none');
+  });
+
+  it('recognizes the expanded Visakhapatnam localities', async () => {
+    const cases = [
+      ['Akkayyapalem lo current ledu', 'Akkayyapalem'],
+      ['Madhurawada lo water leak', 'Madhurawada'],
+      ['Malkapuram lo current ledu', 'Malkapuram'],
+      ['Simhachalam lo current ledu', 'Simhachalam'],
+      ['Seethammadhara lo current ledu', 'Seethammadhara'],
+      ['Kancharapalem lo current ledu', 'Kancharapalem'],
+      ['Dabagardens lo current ledu', 'Dabagardens'],
+      ['Gopalapatnam lo current ledu', 'Gopalapatnam'],
+      ['భీమిలిలో కరెంట్ లేదు', 'Bheemili'],
+      ['Rushikonda lo water leak', 'Rushikonda'],
+      ['Old Gajuwaka lo current ledu', 'Gajuwaka Junction'],
+      ['New Gajuwaka lo current ledu', 'New Gajuwaka'],
+    ];
+
+    for (const [phrase, expected] of cases) {
+      const result = await resolveLandmark(phrase);
+      expect(result.status, phrase).toBe('matched');
+      expect(result.landmark.name, phrase).toBe(expected);
+    }
   });
 });

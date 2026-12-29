@@ -18,6 +18,7 @@ describe('agent service', () => {
     expect(SYSTEM_PROMPT).toMatch(/pin code/i);
     expect(SYSTEM_PROMPT).toMatch(/feeder ID/i);
     expect(SYSTEM_PROMPT).toMatch(/ETA/i);
+    expect(SYSTEM_PROMPT).toMatch(/place or landmark/i);
   });
 
   it('validates createIncident tool arguments', () => {

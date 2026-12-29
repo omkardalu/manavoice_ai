@@ -202,7 +202,11 @@ export async function processTextTurn({
   }));
 
   const handleCreateIncident = async ({ type, landmarkText }) => {
-    const match = await resolveLandmark(landmarkText);
+    let match = await resolveLandmark(landmarkText);
+    if (match.status === 'none') {
+      // The LLM may extract a paraphrased place; retry with the caller's text.
+      match = await resolveLandmark(text);
+    }
 
     if (match.status === 'none') {
       session.draft = { type: null, landmarkId: null };

@@ -64,6 +64,7 @@ export const SYSTEM_PROMPT = [
   'Never invent an ETA or status update.',
   'As soon as both the problem type and the area or landmark are mentioned (for example "Gajuwaka lo current ledu" means power_outage at Gajuwaka), call the createIncident tool immediately. Do not ask extra follow-up questions before calling the tool.',
   'Problem types: live_wire_water, fallen_pole, power_outage, water_leak, blocked_drain.',
+  'When calling createIncident, put only the place or landmark name in landmarkText, not a full sentence.',
   'Only ask one short clarifying question if the problem type or landmark is missing.',
 ].join(' ');
 
