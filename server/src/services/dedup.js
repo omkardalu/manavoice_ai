@@ -24,6 +24,13 @@ export function getMockEtaMinutes(priority) {
   return MOCK_ETA_BY_PRIORITY[priority] ?? MOCK_ETA_BY_PRIORITY.normal;
 }
 
+export function makeActiveKey(type, feederId) {
+  if (!type || !feederId) {
+    return null;
+  }
+  return `${type}:${feederId}`;
+}
+
 export async function findActiveIncident(
   type,
   feederId,
@@ -43,6 +50,64 @@ export async function findActiveIncident(
   }).sort({ createdAt: -1 });
 }
 
+// Atomically adds the caller, recomputes households/priority/ETA in a single
+// pipeline update so concurrent merges can never lose a reporter or lower a
+// priority.
+async function mergeIntoIncident({ incidentId, callerId, safetyWarned }) {
+  const criticalCase = safetyWarned
+    ? true
+    : { $eq: ['$priority', 'critical'] };
+
+  return Incident.findOneAndUpdate(
+    { _id: incidentId },
+    [
+      {
+        $set: {
+          reporters: {
+            $setUnion: [{ $ifNull: ['$reporters', []] }, [callerId]],
+          },
+        },
+      },
+      {
+        $set: {
+          households: { $size: '$reporters' },
+          priority: {
+            $switch: {
+              branches: [
+                { case: criticalCase, then: 'critical' },
+                {
+                  case: {
+                    $or: [
+                      { $eq: ['$priority', 'high'] },
+                      { $gte: [{ $size: '$reporters' }, 3] },
+                    ],
+                  },
+                  then: 'high',
+                },
+              ],
+              default: 'normal',
+            },
+          },
+        },
+      },
+      {
+        $set: {
+          etaMinutes: {
+            $switch: {
+              branches: [
+                { case: { $eq: ['$priority', 'critical'] }, then: 20 },
+                { case: { $eq: ['$priority', 'high'] }, then: 45 },
+              ],
+              default: 90,
+            },
+          },
+        },
+      },
+    ],
+    { returnDocument: 'after', updatePipeline: true }
+  );
+}
+
 export async function createOrMergeIncident({
   type,
   landmark,
@@ -53,30 +118,20 @@ export async function createOrMergeIncident({
   const existing = await findActiveIncident(type, landmark.feederId, { now });
 
   if (existing) {
-    const reporters = Array.from(new Set([...(existing.reporters || []), callerId]));
-    const households = reporters.length;
-
-    let priority = existing.priority || 'normal';
-    if (households >= 3) {
-      priority = maxPriority(priority, 'high');
-    }
-    if (safetyWarned) {
-      priority = maxPriority(priority, 'critical');
-    }
-
-    existing.reporters = reporters;
-    existing.households = households;
-    existing.priority = priority;
-    existing.etaMinutes = getMockEtaMinutes(priority);
-    await existing.save();
-
-    return { incident: existing, merged: true };
+    const incident = await mergeIntoIncident({
+      incidentId: existing._id,
+      callerId,
+      safetyWarned,
+    });
+    return { incident: incident || existing, merged: true };
   }
 
   const priority = safetyWarned ? 'critical' : 'normal';
   const etaMinutes = getMockEtaMinutes(priority);
+  const activeKey = makeActiveKey(type, landmark.feederId);
+  const cutoff = new Date(now.getTime() - DEDUP_WINDOW_MS);
 
-  const incident = await Incident.create({
+  const newIncident = {
     type,
     landmarkId: landmark._id,
     landmarkText: landmark.name,
@@ -88,7 +143,40 @@ export async function createOrMergeIncident({
     priority,
     status: 'open',
     etaMinutes,
-  });
+    activeKey,
+  };
 
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const incident = await Incident.create(newIncident);
+      return { incident, merged: false };
+    } catch (err) {
+      if (err?.code !== 11000) {
+        throw err;
+      }
+
+      const holder = await Incident.findOne({ activeKey });
+      if (!holder) {
+        continue;
+      }
+
+      if (holder.status !== 'verified' && holder.createdAt >= cutoff) {
+        const incident = await mergeIntoIncident({
+          incidentId: holder._id,
+          callerId,
+          safetyWarned,
+        });
+        return { incident: incident || holder, merged: true };
+      }
+
+      // Stale (> 6h) or verified holder: release the key and retry creation.
+      await Incident.updateOne(
+        { _id: holder._id, activeKey },
+        { $set: { activeKey: null } }
+      );
+    }
+  }
+
+  const incident = await Incident.create(newIncident);
   return { incident, merged: false };
 }

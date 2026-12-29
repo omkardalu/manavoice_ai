@@ -2,19 +2,25 @@ import { Router } from 'express';
 import { Incident } from '../models/Incident.js';
 import { Landmark } from '../models/Landmark.js';
 import { Session } from '../models/Session.js';
-import { runAgentTurn } from '../services/agent.js';
+import {
+  classifyIncidentTypeFallback,
+  runAgentTurn,
+} from '../services/agent.js';
 import { createOrMergeIncident, getMockEtaMinutes } from '../services/dedup.js';
 import { createTicketsForIncident } from '../services/dispatch.js';
 import { resolveLandmark } from '../services/landmarks.js';
+import {
+  ambiguousLandmarkReply,
+  confirmLandmarkReply,
+  createdReply,
+  deniedLandmarkReply,
+  detectLanguage,
+  fallbackBusyReply,
+  landmarkMissingReply,
+  mergedReply,
+  unknownLandmarkReply,
+} from '../services/replies.js';
 import { detectHazard, SAFETY_WARNING_TE } from '../services/safety.js';
-
-const TYPE_LABELS = {
-  live_wire_water: 'live wire in water',
-  fallen_pole: 'fallen pole',
-  power_outage: 'power outage',
-  water_leak: 'water leak',
-  blocked_drain: 'blocked drain',
-};
 
 const CONFIRM_YES = new Set([
   'yes',
@@ -89,6 +95,11 @@ export async function processTextTurn({
     session = new Session({ callerId, messages: [] });
   }
 
+  if (detectLanguage(text) === 'te') {
+    session.language = 'te';
+  }
+  const lang = session.language || 'tenglish';
+
   // 1. Pure-code safety interception runs before everything else
   if (detectHazard(text) && !session.safetyWarned) {
     session.safetyWarned = true;
@@ -122,8 +133,7 @@ export async function processTextTurn({
       const landmark = await Landmark.findById(session.draft.landmarkId);
       if (!landmark) {
         session.draft = { type: null, landmarkId: null };
-        const reply =
-          'Aa landmark dorakaledu. Dayachesi mee daggara unna correct landmark cheppagalara?';
+        const reply = landmarkMissingReply(lang);
         session.messages.push({ role: 'user', text });
         session.messages.push({ role: 'assistant', text: reply });
         await session.save();
@@ -140,11 +150,18 @@ export async function processTextTurn({
         await createTicketsForIncident(incident);
       }
 
-      const typeLabel = TYPE_LABELS[session.draft.type] || session.draft.type;
-      const etaLabel = `Mock ETA: ${incident.etaMinutes} min.`;
       const reply = merged
-        ? `${landmark.name} daggara unna ${typeLabel} report lo mee call add chesamu (households: ${incident.households}). ${etaLabel}`
-        : `${landmark.name} daggara ${typeLabel} report register chesamu. ${etaLabel}`;
+        ? mergedReply(lang, {
+            landmarkName: landmark.name,
+            type: session.draft.type,
+            households: incident.households,
+            etaMinutes: incident.etaMinutes,
+          })
+        : createdReply(lang, {
+            landmarkName: landmark.name,
+            type: session.draft.type,
+            etaMinutes: incident.etaMinutes,
+          });
 
       session.draft = { type: null, landmarkId: null };
       session.incidentId = incident._id;
@@ -163,7 +180,7 @@ export async function processTextTurn({
 
     if (confirmation === 'no') {
       session.draft = { type: null, landmarkId: null };
-      const reply = 'Sare, correct landmark leka area peru malli cheppagalara?';
+      const reply = deniedLandmarkReply(lang);
       session.messages.push({ role: 'user', text });
       session.messages.push({ role: 'assistant', text: reply });
       await session.save();
@@ -184,48 +201,70 @@ export async function processTextTurn({
     text: m.text,
   }));
 
-  const result = await runAgentTurn({
-    text,
-    messages: history,
-    llmClient,
-    onCreateIncident: async ({ type, landmarkText }) => {
-      const match = await resolveLandmark(landmarkText);
+  const handleCreateIncident = async ({ type, landmarkText }) => {
+    const match = await resolveLandmark(landmarkText);
 
-      if (match.status === 'none') {
-        session.draft = { type: null, landmarkId: null };
-        return {
-          skipFollowUp: true,
-          incidentId: null,
-          reply: `"${landmarkText}" naa list lo ledu. Dayachesi daggara unna main landmark leka area peru cheppagalara?`,
-        };
-      }
-
-      if (match.status === 'ambiguous') {
-        session.draft = { type: null, landmarkId: null };
-        const names = match.matches
-          .slice(0, 4)
-          .map((m) => m.name)
-          .join(', ');
-        return {
-          skipFollowUp: true,
-          incidentId: null,
-          reply: `Idi ae area gurinchi? Options: ${names}. Dayachesi okati cheppandi.`,
-        };
-      }
-
-      session.draft = {
-        type,
-        landmarkId: match.landmark._id,
-      };
-
-      const typeLabel = TYPE_LABELS[type] || type;
+    if (match.status === 'none') {
+      session.draft = { type: null, landmarkId: null };
       return {
         skipFollowUp: true,
         incidentId: null,
-        reply: `Meeru cheppindi "${match.landmark.name}" daggara ${typeLabel} — idi correct ena? (Yes / Avunu ani confirm cheyandi.)`,
+        reply: unknownLandmarkReply(lang, landmarkText),
       };
-    },
-  });
+    }
+
+    if (match.status === 'ambiguous') {
+      session.draft = { type: null, landmarkId: null };
+      const names = match.matches
+        .slice(0, 4)
+        .map((m) => m.name)
+        .join(', ');
+      return {
+        skipFollowUp: true,
+        incidentId: null,
+        reply: ambiguousLandmarkReply(lang, names),
+      };
+    }
+
+    session.draft = {
+      type,
+      landmarkId: match.landmark._id,
+    };
+
+    return {
+      skipFollowUp: true,
+      incidentId: null,
+      reply: confirmLandmarkReply(lang, {
+        landmarkName: match.landmark.name,
+        type,
+      }),
+    };
+  };
+
+  let result;
+  try {
+    result = await runAgentTurn({
+      text,
+      messages: history,
+      llmClient,
+      onCreateIncident: handleCreateIncident,
+    });
+  } catch (err) {
+    console.error('Agent error, using deterministic fallback:', err.message);
+    const fallbackType = classifyIncidentTypeFallback(text);
+    if (fallbackType) {
+      result = await handleCreateIncident({
+        type: fallbackType,
+        landmarkText: text.slice(0, 120),
+      });
+    } else {
+      result = {
+        reply: fallbackBusyReply(lang),
+        incidentId: null,
+        safety: false,
+      };
+    }
+  }
 
   session.messages.push({ role: 'user', text });
   session.messages.push({ role: 'assistant', text: result.reply });
@@ -241,6 +280,9 @@ export async function processTextTurn({
   };
 }
 
+export const MAX_CALLER_ID_LENGTH = 100;
+export const MAX_TEXT_LENGTH = 500;
+
 export function createTurnRouter({ llmClient, onIncidentUpdated } = {}) {
   const router = Router();
 
@@ -249,6 +291,17 @@ export function createTurnRouter({ llmClient, onIncidentUpdated } = {}) {
       typeof req.body?.callerId === 'string' ? req.body.callerId.trim() : '';
     const text =
       typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+
+    if (callerId.length > MAX_CALLER_ID_LENGTH) {
+      return res.status(400).json({
+        error: `callerId must be ${MAX_CALLER_ID_LENGTH} characters or fewer.`,
+      });
+    }
+    if (text.length > MAX_TEXT_LENGTH) {
+      return res.status(400).json({
+        error: `text must be ${MAX_TEXT_LENGTH} characters or fewer.`,
+      });
+    }
 
     if (!callerId || !text) {
       return res.status(400).json({

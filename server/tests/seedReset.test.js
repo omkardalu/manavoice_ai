@@ -42,6 +42,34 @@ describe('seed:reset', () => {
     expect(await Incident.countDocuments()).toBe(1);
   });
 
+  it('refuses to reset a non-demo database unless force is passed', async () => {
+    await Incident.create({
+      type: 'power_outage',
+      landmarkText: 'Keep Me',
+      reporters: ['keep-me'],
+    });
+
+    await expect(
+      resetDemoData({ confirm: true, dbName: 'manavoice_production' })
+    ).rejects.toThrow(/non-demo/i);
+    expect(await Incident.countDocuments()).toBe(1);
+
+    const summary = await resetDemoData({
+      confirm: true,
+      dbName: 'manavoice_production',
+      force: true,
+    });
+    expect(summary.landmarks).toBe(LANDMARKS.length);
+  });
+
+  it('allows demo or test database names without force', async () => {
+    const summary = await resetDemoData({
+      confirm: true,
+      dbName: 'manavoice_demo',
+    });
+    expect(summary.landmarks).toBe(LANDMARKS.length);
+  });
+
   it('clears previous records and restores demo landmarks and sample incidents when confirmed', async () => {
     await Incident.create({
       type: 'power_outage',

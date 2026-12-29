@@ -4,7 +4,8 @@ import {
   transcribeAudio as defaultTranscribeAudio,
   synthesizeSpeech as defaultSynthesizeSpeech,
 } from '../services/speech.js';
-import { processTextTurn } from './turn.js';
+import { pickTtsLanguageCode } from '../services/replies.js';
+import { processTextTurn, MAX_CALLER_ID_LENGTH } from './turn.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -27,6 +28,11 @@ export function createVoiceRouter({
     const callerId =
       typeof req.body?.callerId === 'string' ? req.body.callerId.trim() : '';
 
+    if (callerId.length > MAX_CALLER_ID_LENGTH) {
+      return res.status(400).json({
+        error: `callerId must be ${MAX_CALLER_ID_LENGTH} characters or fewer.`,
+      });
+    }
     if (!callerId) {
       return res.status(400).json({ error: 'callerId is required.' });
     }
@@ -63,7 +69,7 @@ export function createVoiceRouter({
       try {
         const tts = await speechService.synthesizeSpeech({
           text: turnResult.reply,
-          languageCode: 'te-IN',
+          languageCode: pickTtsLanguageCode(turnResult.reply),
         });
         audioBase64 = tts.audioBase64;
         audioMimeType = tts.mimeType || 'audio/wav';

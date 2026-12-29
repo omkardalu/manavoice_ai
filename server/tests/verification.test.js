@@ -5,7 +5,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import { createApp } from '../src/app.js';
 import { Incident } from '../src/models/Incident.js';
 import { Ticket } from '../src/models/Ticket.js';
-import { createTicketsForIncident } from '../src/services/dispatch.js';
+import { createTicketsForIncident, completeTicket } from '../src/services/dispatch.js';
 import {
   classifyVerificationAnswer,
   raisePriorityOneLevel,
@@ -45,6 +45,14 @@ describe('verification service and POST /api/incidents/:id/verify', () => {
     expect(classifyVerificationAnswer(null)).toBe('unclear');
     expect(classifyVerificationAnswer('maybe later')).toBe('unclear');
     expect(classifyVerificationAnswer('telidu')).toBe('unclear');
+
+    // Contractions, mixed-language and negation variants
+    expect(classifyVerificationAnswer("No, they didn't come yet")).toBe('no');
+    expect(classifyVerificationAnswer('Fixed nahi hua')).toBe('no');
+    expect(classifyVerificationAnswer('Abhi tak nahi aaya')).toBe('no');
+    expect(classifyVerificationAnswer('Not working still')).toBe('no');
+    expect(classifyVerificationAnswer('Haan, ab aa gaya')).toBe('yes');
+    expect(classifyVerificationAnswer('పని అయిపోయింది, ధన్యవాదాలు')).toBe('yes');
   });
 
   it('raises priority by one level and caps at critical', () => {
@@ -113,7 +121,7 @@ describe('verification service and POST /api/incidents/:id/verify', () => {
     expect(unclear.body.incident.status).toBe('awaiting_verification');
   });
 
-  it('verifies when at least one yes and no no, and reopens if another caller says no', async () => {
+  it('verifies only when every reporter answers yes, and reopens if any caller says no', async () => {
     const app = createApp();
 
     const incident = await Incident.create({
@@ -126,13 +134,15 @@ describe('verification service and POST /api/incidents/:id/verify', () => {
     await createTicketsForIncident(incident);
     await Ticket.updateMany({ incidentId: incident._id }, { $set: { status: 'done' } });
 
+    // One yes is not enough while another reporter has not answered.
     const yesRes = await request(app)
       .post(`/api/incidents/${incident._id}/verify`)
       .send({ callerId: 'c1', answer: 'Avunu, current vachindi' });
     expect(yesRes.status).toBe(200);
     expect(yesRes.body.verdict).toBe('yes');
-    expect(yesRes.body.incident.status).toBe('verified');
+    expect(yesRes.body.incident.status).toBe('awaiting_verification');
 
+    // Second reporter says no -> reopen and raise priority.
     const noRes = await request(app)
       .post(`/api/incidents/${incident._id}/verify`)
       .send({ callerId: 'c2', answer: 'No, power still off' });
@@ -141,5 +151,62 @@ describe('verification service and POST /api/incidents/:id/verify', () => {
     expect(noRes.body.incident.status).toBe('reopened');
     expect(noRes.body.incident.priority).toBe('critical');
     expect(noRes.body.incident.etaMinutes).toBe(20);
+
+    // Complete the reset tickets again, then both reporters confirm -> verified.
+    const resetTickets = await Ticket.find({ incidentId: incident._id }).sort({ step: 1 });
+    await completeTicket(resetTickets[0]._id.toString());
+
+    const c1Again = await request(app)
+      .post(`/api/incidents/${incident._id}/verify`)
+      .send({ callerId: 'c1', answer: 'avunu vachindi' });
+    expect(c1Again.body.incident.status).toBe('awaiting_verification');
+
+    const c2Again = await request(app)
+      .post(`/api/incidents/${incident._id}/verify`)
+      .send({ callerId: 'c2', answer: 'Yes, fixed' });
+    expect(c2Again.status).toBe(200);
+    expect(c2Again.body.incident.status).toBe('verified');
+    expect(c2Again.body.incident.activeKey).toBeNull();
+  });
+
+  it('rejects verification from a caller who did not report the incident', async () => {
+    const app = createApp();
+    const incident = await Incident.create({
+      type: 'water_leak',
+      landmarkText: 'Gajuwaka Junction',
+      reporters: ['reporter-1'],
+      status: 'awaiting_verification',
+    });
+
+    const res = await request(app)
+      .post(`/api/incidents/${incident._id}/verify`)
+      .send({ callerId: 'random-stranger', answer: 'Yes, fixed' });
+
+    expect(res.status).toBe(403);
+    expect(res.body.error).toMatch(/reporter/i);
+    const unchanged = await Incident.findById(incident._id);
+    expect(unchanged.status).toBe('awaiting_verification');
+    expect(unchanged.verifications).toHaveLength(0);
+  });
+
+  it('keeps verification history when tickets finish again after a reopen', async () => {
+    const incident = await Incident.create({
+      type: 'blocked_drain',
+      landmarkText: 'Gajuwaka Junction',
+      reporters: ['c1'],
+      priority: 'normal',
+      status: 'reopened',
+      verifications: [
+        { callerId: 'c1', answer: 'Ledu, inka raledu', verdict: 'no' },
+      ],
+    });
+    const [ticket] = await createTicketsForIncident(incident);
+
+    const result = await completeTicket(ticket._id.toString());
+
+    expect(result.ok).toBe(true);
+    expect(result.incident.status).toBe('awaiting_verification');
+    expect(result.incident.verifications).toHaveLength(1);
+    expect(result.incident.verifications[0].verdict).toBe('no');
   });
 });

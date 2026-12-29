@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
   API_URL,
+  getAdminKey,
   getIncidents,
   markTicketDone,
+  setAdminKey,
   verifyIncident,
 } from '../api.js';
 
@@ -49,6 +51,8 @@ export default function Dashboard() {
   const [answers, setAnswers] = useState({});
   const [busyVerifyKey, setBusyVerifyKey] = useState(null);
   const [error, setError] = useState('');
+  const [adminKeyInput, setAdminKeyInput] = useState(getAdminKey);
+  const [appliedAdminKey, setAppliedAdminKey] = useState(getAdminKey);
 
   const loadIncidents = useCallback(async () => {
     try {
@@ -65,8 +69,10 @@ export default function Dashboard() {
   useEffect(() => {
     loadIncidents();
 
+    const token = getAdminKey();
     const socket = io(API_URL, {
       reconnection: true,
+      auth: token ? { token } : {},
     });
 
     socket.on('connect', () => {
@@ -85,7 +91,15 @@ export default function Dashboard() {
     return () => {
       socket.disconnect();
     };
-  }, [loadIncidents]);
+  }, [loadIncidents, appliedAdminKey]);
+
+  function commitAdminKey() {
+    const next = adminKeyInput.trim();
+    if (next === appliedAdminKey) return;
+    setAdminKey(next);
+    setAppliedAdminKey(next);
+    loadIncidents();
+  }
 
   async function handleDone(ticketId) {
     setBusyTicketId(ticketId);
@@ -148,6 +162,18 @@ export default function Dashboard() {
           >
             Refresh
           </button>
+          <input
+            type="password"
+            value={adminKeyInput}
+            onChange={(e) => setAdminKeyInput(e.target.value)}
+            onBlur={commitAdminKey}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitAdminKey();
+            }}
+            placeholder="Admin key"
+            aria-label="Admin key"
+            className="w-28 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800 focus:border-slate-900 focus:outline-none"
+          />
         </div>
       </div>
 
@@ -156,6 +182,11 @@ export default function Dashboard() {
           {error}
         </div>
       )}
+
+      <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800">
+        Demo data: all feeder IDs (MOCK-FDR-*), wards, water zones and ETAs are
+        mock values.
+      </div>
 
       {loading && (
         <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
@@ -213,6 +244,12 @@ export default function Dashboard() {
                         <span>{incident.feederId}</span>
                       </>
                     )}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Reporters ({(incident.reporters || []).length}):{' '}
+                    <span className="text-slate-700">
+                      {(incident.reporters || []).join(', ') || 'none'}
+                    </span>
                   </p>
                 </div>
 
@@ -347,6 +384,42 @@ export default function Dashboard() {
                       </div>
                     );
                   })}
+                </div>
+              )}
+
+              {incident.verifications && incident.verifications.length > 0 && (
+                <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <p className="text-xs font-medium text-slate-500">
+                    Verification history
+                  </p>
+                  <ul className="mt-1.5 space-y-1">
+                    {incident.verifications.map((v, i) => (
+                      <li
+                        key={`${v.callerId}-${v.round ?? 0}-${i}`}
+                        className="flex flex-wrap items-center gap-2 text-xs text-slate-700"
+                      >
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            VERDICT_STYLES[v.verdict] || VERDICT_STYLES.unclear
+                          }`}
+                        >
+                          {v.verdict}
+                        </span>
+                        <span className="font-medium">{v.callerId}</span>
+                        {v.answer ? (
+                          <span className="text-slate-500">&ldquo;{v.answer}&rdquo;</span>
+                        ) : (
+                          <span className="text-slate-400">(no answer)</span>
+                        )}
+                        <span className="text-[11px] text-slate-400">
+                          round {(v.round ?? 0) + 1}
+                          {v.respondedAt
+                            ? ` · ${new Date(v.respondedAt).toLocaleTimeString()}`
+                            : ''}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
 

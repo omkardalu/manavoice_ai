@@ -88,8 +88,23 @@
 - [x] AI check: tests pass (command and result: `npm --prefix server test` -> 14 files, 59 tests passed; `npm --prefix client run build` -> succeeded; `npm --prefix server run seed:reset` exited 1 without `--confirm`)
 - [x] My check: verified public deployment and recorded backup video
 
-## Stage 10: Extensions
-- [ ] 10.1 STOP and ask before starting (real phone calls / streaming audio)
+## Stage 10: Hardening (correctness, security, resilience)
+- [x] 10.1 Atomic dedup: unique active-incident index and race-safe reporter merge
+- [x] 10.2 Verification fixes: reporters-only, all-reporters rule, keep history, better classifier
+- [x] 10.3 Access control: admin key on dashboard routes, strict CORS, rate limiting, input limits
+- [x] 10.4 LLM robustness: timeout + retry, history trimming, deterministic fallback classifier
+- [x] 10.5 Language consistency: localized hardcoded replies, session language, TTS language
+- [x] 10.6 Seed safety: `seed:reset` refuses non-demo databases unless `--force`
+- [x] 10.7 Dashboard polish: mock-data banner, reporters, verification history, admin key input
+
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 16 files, 82 tests passed; `npm --prefix client run build` -> succeeded)
+- [ ] My check: pending
+
+## Stage 11: Real landmark and feeder data
+- [ ] 11.1 STOP for real Visakhapatnam landmark, APEPDCL feeder, GVMC ward and water-zone data
+
+## Stage 12: Extensions
+- [ ] 12.1 STOP and ask before starting (real phone calls / streaming audio)
 
 - [ ] AI check: N/A
 - [ ] My check: confirmed whether to proceed

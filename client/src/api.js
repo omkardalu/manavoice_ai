@@ -1,6 +1,33 @@
 export const API_URL =
   import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
+const ADMIN_KEY_STORAGE = 'manavoice_admin_key';
+
+export function getAdminKey() {
+  try {
+    return window.sessionStorage.getItem(ADMIN_KEY_STORAGE) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAdminKey(key) {
+  try {
+    if (key) {
+      window.sessionStorage.setItem(ADMIN_KEY_STORAGE, key);
+    } else {
+      window.sessionStorage.removeItem(ADMIN_KEY_STORAGE);
+    }
+  } catch {
+    // Storage can be blocked; the key still works for this page load.
+  }
+}
+
+function adminHeaders() {
+  const key = getAdminKey();
+  return key ? { 'x-admin-key': key } : {};
+}
+
 export async function getHealth() {
   const res = await fetch(`${API_URL}/api/health`);
   if (!res.ok) {
@@ -24,7 +51,9 @@ export async function sendTurn({ callerId, text }) {
 }
 
 export async function getIncidents() {
-  const res = await fetch(`${API_URL}/api/incidents`);
+  const res = await fetch(`${API_URL}/api/incidents`, {
+    headers: adminHeaders(),
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.error || `Failed to load incidents (${res.status})`);
@@ -35,6 +64,7 @@ export async function getIncidents() {
 export async function markTicketDone(ticketId) {
   const res = await fetch(`${API_URL}/api/tickets/${ticketId}/done`, {
     method: 'POST',
+    headers: adminHeaders(),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -63,7 +93,7 @@ export async function sendVoiceTurn({ callerId, audioBlob, filename = 'voice.web
 export async function verifyIncident({ incidentId, callerId, answer }) {
   const res = await fetch(`${API_URL}/api/incidents/${incidentId}/verify`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...adminHeaders() },
     body: JSON.stringify({ callerId, answer }),
   });
 

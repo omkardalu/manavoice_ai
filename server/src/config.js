@@ -10,4 +10,5 @@ export const config = {
   geminiModel: process.env.GEMINI_MODEL || '',
   sarvamApiKey: process.env.SARVAM_API_KEY || '',
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+  adminKey: process.env.ADMIN_KEY || '',
 };

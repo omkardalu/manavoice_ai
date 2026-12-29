@@ -1,16 +1,19 @@
 import mongoose from 'mongoose';
 import { Incident } from '../models/Incident.js';
 import { Ticket } from '../models/Ticket.js';
-import { getMockEtaMinutes } from './dedup.js';
+import { getMockEtaMinutes, makeActiveKey } from './dedup.js';
 
 const NO_WORDS = [
   'no',
   'nope',
   'not',
+  'never',
   'still',
+  'yet',
   'ledu',
   'raledu',
   'raaledu',
+  'ravaledu',
   'kaledu',
   'kaaledu',
   'kaadu',
@@ -19,9 +22,26 @@ const NO_WORDS = [
   'problem',
   'same',
   'worse',
+  'pending',
+  'broken',
+  'unfixed',
+  'nahi',
+  'nahin',
+  'nahī',
 ];
 
-const NO_TELUGU = ['లేదు', 'రాలేదు', 'కాలేదు', 'కాదు', 'ఇంకా', 'మళ్ళీ', 'మళ్లీ'];
+const NO_TELUGU = [
+  'లేదు',
+  'రాలేదు',
+  'కాలేదు',
+  'కాదు',
+  'ఇంకా',
+  'మళ్ళీ',
+  'మళ్లీ',
+  'రావట్లేదు',
+];
+
+const NO_HINDI = ['नहीं', 'नही', 'नहीं आया', 'नहीं आई'];
 
 const YES_WORDS = [
   'yes',
@@ -43,6 +63,16 @@ const YES_WORDS = [
   'okay',
   'sare',
   'sari',
+  'haan',
+  'haanji',
+  'theek',
+  'thik',
+  'aaya',
+  'aayi',
+  'gaya',
+  'gayi',
+  'hua',
+  'hui',
 ];
 
 const YES_TELUGU = [
@@ -50,11 +80,14 @@ const YES_TELUGU = [
   'వచ్చింది',
   'వచ్చేసింది',
   'అయ్యింది',
+  'అయిపోయింది',
   'బాగుంది',
   'సరిపోయింది',
   'ఓకే',
   'సరే',
 ];
+
+const YES_HINDI = ['हाँ', 'हां', 'ठीक', 'आया', 'आई', 'हो गया', 'हो गई'];
 
 export function classifyVerificationAnswer(answer) {
   if (typeof answer !== 'string') {
@@ -63,6 +96,8 @@ export function classifyVerificationAnswer(answer) {
 
   const cleaned = answer
     .toLowerCase()
+    .replace(/[’`]/g, "'")
+    .replace(/n't\b/g, ' not')
     .replace(/[^\p{L}\p{N}\s\u0C00-\u0C7F]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -76,14 +111,16 @@ export function classifyVerificationAnswer(answer) {
   // Any negative signal wins so a failure is never falsely verified
   if (
     tokens.some((t) => NO_WORDS.includes(t)) ||
-    NO_TELUGU.some((term) => cleaned.includes(term))
+    NO_TELUGU.some((term) => cleaned.includes(term)) ||
+    NO_HINDI.some((term) => cleaned.includes(term))
   ) {
     return 'no';
   }
 
   if (
     tokens.some((t) => YES_WORDS.includes(t)) ||
-    YES_TELUGU.some((term) => cleaned.includes(term))
+    YES_TELUGU.some((term) => cleaned.includes(term)) ||
+    YES_HINDI.some((term) => cleaned.includes(term))
   ) {
     return 'yes';
   }
@@ -111,19 +148,32 @@ export async function verifyIncident({ incidentId, callerId, answer = '' }) {
     return { ok: false, status: 404, error: 'Incident not found.' };
   }
 
+  const reporters = Array.isArray(incident.reporters) ? incident.reporters : [];
+  if (!reporters.includes(cleanCallerId)) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Only the original reporters can verify this incident.',
+    };
+  }
+
   const cleanAnswer = typeof answer === 'string' ? answer.trim() : '';
   const verdict = classifyVerificationAnswer(cleanAnswer);
 
+  const currentRound = incident.verificationRound ?? 0;
   const list = Array.isArray(incident.verifications)
     ? [...incident.verifications]
     : [];
-  const existingIdx = list.findIndex((v) => v.callerId === cleanCallerId);
   const entry = {
     callerId: cleanCallerId,
     answer: cleanAnswer,
     verdict,
+    round: currentRound,
     respondedAt: new Date(),
   };
+  const existingIdx = list.findIndex(
+    (v) => v.callerId === cleanCallerId && (v.round ?? 0) === currentRound
+  );
   if (existingIdx >= 0) {
     list[existingIdx] = entry;
   } else {
@@ -131,13 +181,20 @@ export async function verifyIncident({ incidentId, callerId, answer = '' }) {
   }
   incident.verifications = list;
 
-  const hasNo = list.some((v) => v.verdict === 'no');
-  const hasYes = list.some((v) => v.verdict === 'yes');
+  const current = list.filter((v) => (v.round ?? 0) === currentRound);
+  const hasNo = current.some((v) => v.verdict === 'no');
 
   if (verdict === 'no' || hasNo) {
+    const wasReopened = incident.status === 'reopened';
     incident.status = 'reopened';
     incident.priority = raisePriorityOneLevel(incident.priority);
     incident.etaMinutes = getMockEtaMinutes(incident.priority);
+
+    if (!wasReopened) {
+      // Start a fresh verification round so every reporter must confirm the
+      // new fix; earlier rounds stay in the history.
+      incident.verificationRound = currentRound + 1;
+    }
 
     const tickets = await Ticket.find({ incidentId: incident._id }).sort({
       step: 1,
@@ -147,12 +204,38 @@ export async function verifyIncident({ incidentId, callerId, answer = '' }) {
       await ticket.save();
     }
   } else if (incident.status === 'awaiting_verification') {
-    if (hasYes && !hasNo) {
+    // Verified only when every reporter has answered "yes" in this round.
+    const allYes =
+      reporters.length > 0 &&
+      reporters.every((id) =>
+        current.some((v) => v.callerId === id && v.verdict === 'yes')
+      );
+    if (allYes && !hasNo) {
       incident.status = 'verified';
     }
   }
 
-  await incident.save();
+  if (incident.status === 'verified') {
+    incident.activeKey = null;
+  } else if (
+    incident.status === 'reopened' &&
+    !incident.activeKey &&
+    incident.feederId
+  ) {
+    incident.activeKey = makeActiveKey(incident.type, incident.feederId);
+  }
+
+  try {
+    await incident.save();
+  } catch (err) {
+    // Another active incident for the same type/feeder already holds the key.
+    if (err?.code === 11000 && incident.status !== 'verified') {
+      incident.activeKey = null;
+      await incident.save();
+    } else {
+      throw err;
+    }
+  }
 
   const updatedTickets = await Ticket.find({ incidentId: incident._id })
     .sort({ step: 1 })

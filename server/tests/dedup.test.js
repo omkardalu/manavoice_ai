@@ -8,6 +8,7 @@ import {
   MOCK_ETA_BY_PRIORITY,
   findActiveIncident,
   getMockEtaMinutes,
+  makeActiveKey,
   maxPriority,
   createOrMergeIncident,
 } from '../src/services/dedup.js';
@@ -18,6 +19,7 @@ let duvvada;
 beforeAll(async () => {
   mongoServer = await MongoMemoryServer.create();
   await mongoose.connect(mongoServer.getUri());
+  await Incident.syncIndexes();
 });
 
 beforeEach(async () => {
@@ -187,5 +189,67 @@ describe('dedup service', () => {
     expect(water.merged).toBe(false);
     expect(water.incident._id.toString()).not.toBe(power.incident._id.toString());
     expect(await Incident.countDocuments()).toBe(2);
+  });
+
+  it('creates a single incident and counts every reporter when callers race concurrently', async () => {
+    const results = await Promise.all(
+      Array.from({ length: 5 }, (_, i) =>
+        createOrMergeIncident({
+          type: 'power_outage',
+          landmark: duvvada,
+          callerId: `race-${i}`,
+        })
+      )
+    );
+
+    const ids = new Set(results.map((r) => r.incident._id.toString()));
+    expect(ids.size).toBe(1);
+    expect(results.filter((r) => r.merged === false)).toHaveLength(1);
+    expect(
+      await Incident.countDocuments({ type: 'power_outage', feederId: duvvada.feederId })
+    ).toBe(1);
+
+    const merged = await Incident.findById([...ids][0]);
+    expect(merged.households).toBe(5);
+    expect([...merged.reporters].sort()).toEqual([
+      'race-0',
+      'race-1',
+      'race-2',
+      'race-3',
+      'race-4',
+    ]);
+    expect(merged.priority).toBe('high');
+    expect(merged.etaMinutes).toBe(45);
+  });
+
+  it('starts a new incident after 6 hours even if an old open incident still holds the active key', async () => {
+    const sevenHoursAgo = new Date(Date.now() - 7 * 60 * 60 * 1000);
+    const old = await Incident.create({
+      type: 'water_leak',
+      landmarkId: duvvada._id,
+      landmarkText: duvvada.name,
+      feederId: duvvada.feederId,
+      reporters: ['old-caller'],
+      status: 'open',
+      activeKey: makeActiveKey('water_leak', duvvada.feederId),
+    });
+    await Incident.collection.updateOne(
+      { _id: old._id },
+      { $set: { createdAt: sevenHoursAgo } }
+    );
+
+    const fresh = await createOrMergeIncident({
+      type: 'water_leak',
+      landmark: duvvada,
+      callerId: 'new-caller',
+    });
+
+    expect(fresh.merged).toBe(false);
+    expect(fresh.incident._id.toString()).not.toBe(old._id.toString());
+    expect(fresh.incident.activeKey).toBe(
+      makeActiveKey('water_leak', duvvada.feederId)
+    );
+    const oldAfter = await Incident.findById(old._id);
+    expect(oldAfter.activeKey).toBeNull();
   });
 });

@@ -68,6 +68,10 @@ const incidentSchema = new mongoose.Schema(
       enum: INCIDENT_STATUSES,
       default: 'open',
     },
+    activeKey: {
+      type: String,
+      default: null,
+    },
     etaMinutes: {
       type: Number,
       default: null,
@@ -83,13 +87,29 @@ const incidentSchema = new mongoose.Schema(
             enum: ['yes', 'no', 'unclear'],
             required: true,
           },
+          round: { type: Number, default: 0 },
           respondedAt: { type: Date, default: Date.now },
         },
       ],
       default: [],
     },
+    verificationRound: {
+      type: Number,
+      default: 0,
+    },
   },
   { timestamps: true }
 );
+
+// At most one active (non-verified) incident per type + feeder, so concurrent
+// callers can never create duplicates.
+incidentSchema.index(
+  { activeKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { activeKey: { $type: 'string' } },
+  }
+);
+incidentSchema.index({ type: 1, feederId: 1, status: 1, createdAt: -1 });
 
 export const Incident = mongoose.model('Incident', incidentSchema);

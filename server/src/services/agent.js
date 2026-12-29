@@ -3,6 +3,58 @@ import { config } from '../config.js';
 import { INCIDENT_TYPES } from '../models/Incident.js';
 
 export const VALID_INCIDENT_TYPES = [...INCIDENT_TYPES];
+export const HISTORY_LIMIT = 12;
+
+const FALLBACK_KEYWORDS = {
+  live_wire_water: [
+    /live\s*wire/i,
+    /wire.*water/i,
+    /water.*wire/i,
+    /current\s*wire/i,
+    /స్పార్క్/,
+    /కరెంట్\s*తీగ/,
+  ],
+  fallen_pole: [
+    /fallen\s*pole/i,
+    /pole\s*(fell|fallen|down|padindi|poyindi)/i,
+    /స్తంభం.*పడ/,
+    /పడిపోయిన\s*స్తంభం/,
+  ],
+  water_leak: [
+    /water\s*leak/i,
+    /pipe\s*leak/i,
+    /leak(?:ing|s)?\b/i,
+    /neell?u?\s*leak/i,
+    /లీక్/,
+  ],
+  blocked_drain: [
+    /blocked\s*drain/i,
+    /drain\s*(?:block|blocked|overflow|clog)/i,
+    /drainage/i,
+    /\bdrain\b/i,
+    /డ్రెయిన్/,
+    /కాలువ/,
+  ],
+  power_outage: [
+    /power\s*(?:cut|outage|off|ledu|ledhu)/i,
+    /no\s*(?:power|current)/i,
+    /current\s*(?:ledu|ledhu|poyindi|poindi|off|cut)/i,
+    /కరెంట్\s*లేదు/,
+    /విద్యుత్/,
+  ],
+};
+
+export function classifyIncidentTypeFallback(text) {
+  if (typeof text !== 'string' || !text.trim()) {
+    return null;
+  }
+  for (const type of Object.keys(FALLBACK_KEYWORDS)) {
+    if (FALLBACK_KEYWORDS[type].some((pattern) => pattern.test(text))) {
+      return type;
+    }
+  }
+  return null;
+}
 
 export const SYSTEM_PROMPT = [
   'You are ManaVoice AI, a calm civic utility helpline assistant for Visakhapatnam.',
@@ -75,8 +127,8 @@ function extractText(response) {
     .trim();
 }
 
-function buildContents(messages, currentText) {
-  const history = (messages || []).map((msg) => ({
+export function buildContents(messages, currentText) {
+  const history = (messages || []).slice(-HISTORY_LIMIT).map((msg) => ({
     role: msg.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: msg.text }],
   }));
@@ -92,6 +144,9 @@ function buildContents(messages, currentText) {
 export function createGeminiClient({
   apiKey = config.geminiApiKey,
   model = config.geminiModel,
+  timeoutMs = 15_000,
+  retries = 1,
+  clientFactory,
 } = {}) {
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY is required to call Gemini.');
@@ -100,18 +155,41 @@ export function createGeminiClient({
     throw new Error('GEMINI_MODEL is required to call Gemini.');
   }
 
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = clientFactory ? clientFactory({ apiKey }) : new GoogleGenAI({ apiKey });
+
+  function callOnce(args) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('Gemini request timed out.')),
+        timeoutMs
+      );
+    });
+
+    return Promise.race([
+      ai.models.generateContent({
+        model,
+        contents: args.contents,
+        config: {
+          systemInstruction: args.systemInstruction,
+          tools: args.tools,
+        },
+      }),
+      timeout,
+    ]).finally(() => clearTimeout(timer));
+  }
 
   return {
-    generateContent({ contents, systemInstruction, tools }) {
-      return ai.models.generateContent({
-        model,
-        contents,
-        config: {
-          systemInstruction,
-          tools,
-        },
-      });
+    async generateContent(args) {
+      let lastError;
+      for (let attempt = 0; attempt <= retries; attempt += 1) {
+        try {
+          return await callOnce(args);
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      throw lastError;
     },
   };
 }

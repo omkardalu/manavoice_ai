@@ -10,6 +10,7 @@ Backend API: **https://manavoice-ai.onrender.com**
    ```powershell
    npm --prefix server run seed:reset -- --confirm
    ```
+   (If your database name does not include `demo`, `test` or `dev`, add `--force` at the end. On a protected backend, enter the `ADMIN_KEY` in the Dashboard's **Admin key** box.)
 2. Open two browser tabs side by side:
    - Tab 1: `https://client-five-gules-56.vercel.app/#caller`
    - Tab 2: `https://client-five-gules-56.vercel.app/#dashboard` (confirm green **Live** pill)

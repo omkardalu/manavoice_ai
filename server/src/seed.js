@@ -1,11 +1,12 @@
 import { pathToFileURL } from 'node:url';
+import mongoose from 'mongoose';
 import { config } from './config.js';
 import { connectDb, disconnectDb } from './db.js';
 import { Incident } from './models/Incident.js';
 import { Landmark } from './models/Landmark.js';
 import { Session } from './models/Session.js';
 import { Ticket } from './models/Ticket.js';
-import { getMockEtaMinutes } from './services/dedup.js';
+import { getMockEtaMinutes, makeActiveKey } from './services/dedup.js';
 import { createTicketsForIncident } from './services/dispatch.js';
 
 export const LANDMARKS = [
@@ -176,10 +177,23 @@ export async function seedLandmarks() {
   return LANDMARKS.length;
 }
 
-export async function resetDemoData({ confirm = false } = {}) {
+const DEMO_DB_PATTERN = /demo|test|dev|sample|local/i;
+
+export async function resetDemoData({
+  confirm = false,
+  force = false,
+  dbName,
+} = {}) {
   if (!confirm) {
     throw new Error(
       'Refusing to reset database without --confirm. Run: npm --prefix server run seed:reset -- --confirm'
+    );
+  }
+
+  const name = dbName ?? mongoose.connection?.name ?? '';
+  if (!force && !DEMO_DB_PATTERN.test(name)) {
+    throw new Error(
+      `Refusing to reset non-demo database "${name || 'unknown'}". Use a database named with demo/test/dev, or pass --force only if you are sure.`
     );
   }
 
@@ -236,6 +250,7 @@ export async function resetDemoData({ confirm = false } = {}) {
       priority: spec.priority,
       status: spec.status,
       etaMinutes: getMockEtaMinutes(spec.priority),
+      activeKey: makeActiveKey(spec.type, spec.landmark.feederId),
     });
     const tickets = await createTicketsForIncident(incident);
     if (spec.markAllDone) {
@@ -259,6 +274,7 @@ const isDirectRun =
 if (isDirectRun) {
   const wantsReset = process.argv.includes('--reset');
   const confirmed = process.argv.includes('--confirm');
+  const force = process.argv.includes('--force');
 
   if (wantsReset && !confirmed) {
     console.error(
@@ -270,7 +286,7 @@ if (isDirectRun) {
   connectDb(config.mongodbUri)
     .then(async () => {
       if (wantsReset) {
-        const summary = await resetDemoData({ confirm: true });
+        const summary = await resetDemoData({ confirm: true, force });
         console.log(
           `Demo reset complete: ${summary.landmarks} mock landmarks, ${summary.incidents} demo incidents.`
         );

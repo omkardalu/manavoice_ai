@@ -6,6 +6,8 @@ import { createIncidentsRouter } from './routes/incidents.js';
 import { createTurnRouter } from './routes/turn.js';
 import { createTicketsRouter } from './routes/tickets.js';
 import { createVoiceRouter } from './routes/voice.js';
+import { requireAdmin } from './services/auth.js';
+import { createRateLimiter } from './services/rateLimit.js';
 
 export function parseAllowedOrigins(clientUrl = '') {
   return clientUrl
@@ -19,16 +21,19 @@ export function createApp({
   llmClient,
   onIncidentUpdated,
   speechService,
+  adminKey = '',
+  clientUrl = config.clientUrl,
+  rateLimit = {},
 } = {}) {
   const app = express();
-  const allowedOrigins = parseAllowedOrigins(config.clientUrl);
+  const allowedOrigins = parseAllowedOrigins(clientUrl);
 
   app.use(
     cors({
-      origin: allowedOrigins.length <= 1 ? allowedOrigins[0] || '*' : allowedOrigins,
+      origin: allowedOrigins.length ? allowedOrigins : false,
     })
   );
-  app.use(express.json());
+  app.use(express.json({ limit: '20kb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -37,11 +42,19 @@ export function createApp({
     });
   });
 
-  app.use('/api/turn', createTurnRouter({ llmClient, onIncidentUpdated }));
-  app.use('/api/incidents', createIncidentsRouter({ onIncidentUpdated }));
-  app.use('/api/tickets', createTicketsRouter({ onIncidentUpdated }));
+  const limiter = createRateLimiter(rateLimit);
+  const adminOnly = requireAdmin(adminKey);
+
+  app.use('/api/turn', limiter, createTurnRouter({ llmClient, onIncidentUpdated }));
+  app.use(
+    '/api/incidents',
+    adminOnly,
+    createIncidentsRouter({ onIncidentUpdated })
+  );
+  app.use('/api/tickets', adminOnly, createTicketsRouter({ onIncidentUpdated }));
   app.use(
     '/api/voice',
+    limiter,
     createVoiceRouter({ llmClient, onIncidentUpdated, speechService })
   );
 

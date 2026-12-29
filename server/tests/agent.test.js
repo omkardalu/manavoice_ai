@@ -1,7 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+  HISTORY_LIMIT,
   SYSTEM_PROMPT,
   VALID_INCIDENT_TYPES,
+  buildContents,
+  classifyIncidentTypeFallback,
+  createGeminiClient,
   validateCreateIncidentArgs,
   runAgentTurn,
 } from '../src/services/agent.js';
@@ -155,5 +159,69 @@ describe('agent service', () => {
       incidentId: null,
       safety: false,
     });
+  });
+
+  it('trims conversation history to the most recent messages', () => {
+    const messages = Array.from({ length: HISTORY_LIMIT + 10 }, (_, i) => ({
+      role: i % 2 === 0 ? 'user' : 'assistant',
+      text: `message-${i}`,
+    }));
+
+    const contents = buildContents(messages, 'latest');
+
+    expect(contents).toHaveLength(HISTORY_LIMIT + 1);
+    expect(contents[0].parts[0].text).toBe(`message-10`);
+    expect(contents[contents.length - 1].parts[0].text).toBe('latest');
+  });
+
+  it('retries once when the Gemini client fails transiently', async () => {
+    const generateContent = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('temporary network error'))
+      .mockResolvedValueOnce({ ok: true });
+
+    const client = createGeminiClient({
+      apiKey: 'test-key',
+      model: 'test-model',
+      timeoutMs: 1000,
+      retries: 1,
+      clientFactory: () => ({ models: { generateContent } }),
+    });
+
+    const result = await client.generateContent({
+      contents: [],
+      systemInstruction: 'sys',
+      tools: [],
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(generateContent).toHaveBeenCalledTimes(2);
+  });
+
+  it('times out a hanging Gemini request and fails after retries', async () => {
+    const generateContent = vi.fn().mockImplementation(() => new Promise(() => {}));
+
+    const client = createGeminiClient({
+      apiKey: 'test-key',
+      model: 'test-model',
+      timeoutMs: 20,
+      retries: 1,
+      clientFactory: () => ({ models: { generateContent } }),
+    });
+
+    await expect(
+      client.generateContent({ contents: [], systemInstruction: 'sys', tools: [] })
+    ).rejects.toThrow(/timed out/i);
+    expect(generateContent).toHaveBeenCalledTimes(2);
+  });
+
+  it('classifies incident types deterministically as an LLM fallback', () => {
+    expect(classifyIncidentTypeFallback('Gajuwaka lo current ledu')).toBe('power_outage');
+    expect(classifyIncidentTypeFallback('power cut in MVP colony')).toBe('power_outage');
+    expect(classifyIncidentTypeFallback('water leak near the pipe')).toBe('water_leak');
+    expect(classifyIncidentTypeFallback('drain block avutundi')).toBe('blocked_drain');
+    expect(classifyIncidentTypeFallback('pole fell on the road')).toBe('fallen_pole');
+    expect(classifyIncidentTypeFallback('నీరు లీక్ అవుతోంది')).toBe('water_leak');
+    expect(classifyIncidentTypeFallback('hello there')).toBeNull();
   });
 });

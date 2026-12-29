@@ -157,5 +157,47 @@ describe('POST /api/voice/turn', () => {
     expect(res.body.incidentId).toBeNull();
     expect(res.body.reply).toContain('Gajuwaka Junction');
     expect(res.body.audioBase64).toBe('UklGRg==');
+    expect(speechService.synthesizeSpeech).toHaveBeenCalledWith(
+      expect.objectContaining({ languageCode: 'te-IN' })
+    );
+  });
+
+  it('uses English TTS language for Latin-script Tenglish replies', async () => {
+    const speechService = {
+      transcribeAudio: vi.fn().mockResolvedValueOnce({
+        transcript: 'Gajuwaka lo current ledu',
+        languageCode: 'te-IN',
+      }),
+      synthesizeSpeech: vi.fn().mockResolvedValueOnce({
+        audioBase64: 'UklGRg==',
+        mimeType: 'audio/wav',
+      }),
+    };
+    const llmClient = {
+      generateContent: vi.fn().mockResolvedValueOnce({
+        functionCalls: [
+          {
+            name: 'createIncident',
+            args: { type: 'power_outage', landmarkText: 'Gajuwaka' },
+          },
+        ],
+        candidates: [],
+      }),
+    };
+
+    const app = createApp({ speechService, llmClient });
+    const res = await request(app)
+      .post('/api/voice/turn')
+      .field('callerId', 'voice-tenglish')
+      .attach('audio', Buffer.from('audio-bytes'), {
+        filename: 'clip.wav',
+        contentType: 'audio/wav',
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toContain('Gajuwaka Junction');
+    expect(speechService.synthesizeSpeech).toHaveBeenCalledWith(
+      expect.objectContaining({ languageCode: 'en-IN' })
+    );
   });
 });

@@ -375,4 +375,105 @@ describe('POST /api/turn', () => {
     expect(upgraded.priority).toBe('critical');
     expect(upgraded.etaMinutes).toBe(20);
   });
+
+  it('falls back to deterministic triage when the LLM is down', async () => {
+    const mockGenerateContent = vi
+      .fn()
+      .mockRejectedValue(new Error('LLM unavailable'));
+
+    const app = createApp({
+      llmClient: { generateContent: mockGenerateContent },
+    });
+
+    const first = await request(app).post('/api/turn').send({
+      callerId: 'fallback-c1',
+      text: 'Gajuwaka lo current ledu',
+    });
+
+    expect(first.status).toBe(200);
+    expect(first.body.safety).toBe(false);
+    expect(first.body.incidentId).toBeNull();
+    expect(first.body.reply).toContain('Gajuwaka Junction');
+    expect(await Incident.countDocuments()).toBe(0);
+
+    const second = await request(app).post('/api/turn').send({
+      callerId: 'fallback-c1',
+      text: 'avunu',
+    });
+
+    expect(second.status).toBe(200);
+    expect(second.body.incidentId).toBeTruthy();
+    const incident = await Incident.findById(second.body.incidentId);
+    expect(incident.type).toBe('power_outage');
+    expect(incident.landmarkText).toBe('Gajuwaka Junction');
+  });
+
+  it('asks for the area in the deterministic fallback when the landmark is missing', async () => {
+    const app = createApp({
+      llmClient: {
+        generateContent: vi.fn().mockRejectedValue(new Error('LLM unavailable')),
+      },
+    });
+
+    const res = await request(app).post('/api/turn').send({
+      callerId: 'fallback-c2',
+      text: 'current ledu',
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.incidentId).toBeNull();
+    expect(res.body.reply).toMatch(/landmark|area/i);
+  });
+
+  it('returns a helpful reply in the fallback when the problem type is unclear', async () => {
+    const app = createApp({
+      llmClient: {
+        generateContent: vi.fn().mockRejectedValue(new Error('LLM unavailable')),
+      },
+    });
+
+    const res = await request(app).post('/api/turn').send({
+      callerId: 'fallback-c3',
+      text: 'hello there',
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.incidentId).toBeNull();
+    expect(res.body.reply.length).toBeGreaterThan(10);
+    expect(res.body.reply).toMatch(/current|water|drain/i);
+  });
+
+  it('replies in Telugu script when the caller writes Telugu', async () => {
+    const mockGenerateContent = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockCreateIncidentCall('power_outage', 'గాజువాక')
+      );
+
+    const app = createApp({
+      llmClient: { generateContent: mockGenerateContent },
+    });
+
+    const first = await request(app).post('/api/turn').send({
+      callerId: 'telugu-c1',
+      text: 'గాజువాకలో కరెంట్ లేదు',
+    });
+
+    expect(first.status).toBe(200);
+    expect(first.body.incidentId).toBeNull();
+    expect(first.body.reply).toContain('Gajuwaka Junction');
+    expect(first.body.reply).toMatch(/సరైనదేనా/);
+
+    const session = await Session.findOne({ callerId: 'telugu-c1' });
+    expect(session.language).toBe('te');
+
+    const second = await request(app).post('/api/turn').send({
+      callerId: 'telugu-c1',
+      text: 'అవును',
+    });
+
+    expect(second.status).toBe(200);
+    expect(second.body.incidentId).toBeTruthy();
+    expect(second.body.reply).toMatch(/నమోదు/);
+  });
 });

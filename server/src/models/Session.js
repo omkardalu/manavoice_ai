@@ -42,6 +42,11 @@ const sessionSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    language: {
+      type: String,
+      enum: ['te', 'tenglish'],
+      default: 'tenglish',
+    },
     incidentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Incident',
