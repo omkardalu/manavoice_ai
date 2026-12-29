@@ -42,3 +42,20 @@ export async function markTicketDone(ticketId) {
   }
   return data;
 }
+
+export async function sendVoiceTurn({ callerId, audioBlob, filename = 'voice.webm' }) {
+  const form = new FormData();
+  form.append('callerId', callerId);
+  form.append('audio', audioBlob, filename);
+
+  const res = await fetch(`${API_URL}/api/voice/turn`, {
+    method: 'POST',
+    body: form,
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Voice request failed with status ${res.status}`);
+  }
+  return data;
+}
