@@ -3,6 +3,7 @@ import { Incident } from '../models/Incident.js';
 import { Landmark } from '../models/Landmark.js';
 import { Session } from '../models/Session.js';
 import { runAgentTurn } from '../services/agent.js';
+import { createOrMergeIncident, getMockEtaMinutes } from '../services/dedup.js';
 import { resolveLandmark } from '../services/landmarks.js';
 import { detectHazard, SAFETY_WARNING_TE } from '../services/safety.js';
 
@@ -93,7 +94,10 @@ export function createTurnRouter({ llmClient } = {}) {
 
         if (session.incidentId) {
           await Incident.findByIdAndUpdate(session.incidentId, {
-            $set: { priority: 'critical' },
+            $set: {
+              priority: 'critical',
+              etaMinutes: getMockEtaMinutes('critical'),
+            },
           });
         }
 
@@ -124,22 +128,18 @@ export function createTurnRouter({ llmClient } = {}) {
             return res.json({ reply, incidentId: null, safety: false });
           }
 
-          const priority = session.safetyWarned ? 'critical' : 'normal';
-          const incident = await Incident.create({
+          const { incident, merged } = await createOrMergeIncident({
             type: session.draft.type,
-            landmarkId: landmark._id,
-            landmarkText: landmark.name,
-            feederId: landmark.feederId,
-            ward: landmark.ward,
-            waterZone: landmark.waterZone,
-            reporters: [callerId],
-            households: 1,
-            priority,
-            status: 'open',
+            landmark,
+            callerId,
+            safetyWarned: session.safetyWarned,
           });
 
           const typeLabel = TYPE_LABELS[session.draft.type] || session.draft.type;
-          const reply = `${landmark.name} daggara ${typeLabel} report register chesamu.`;
+          const etaLabel = `Mock ETA: ${incident.etaMinutes} min.`;
+          const reply = merged
+            ? `${landmark.name} daggara unna ${typeLabel} report lo mee call add chesamu (households: ${incident.households}). ${etaLabel}`
+            : `${landmark.name} daggara ${typeLabel} report register chesamu. ${etaLabel}`;
 
           session.draft = { type: null, landmarkId: null };
           session.incidentId = incident._id;
