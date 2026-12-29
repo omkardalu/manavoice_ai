@@ -79,24 +79,35 @@ describe('GET /api/incidents and incident:updated emitter', () => {
       'high',
       'normal',
     ]);
-    expect(res.body.incidents[0].tickets.map((t) => t.step)).toEqual([1, 2, 3]);
+    expect(res.body.incidents[0].tickets.map((t) => t.step)).toEqual([1, 2, 3, 4]);
     expect(res.body.incidents[0].tickets[0].status).toBe('ready');
-    expect(res.body.incidents[0].tickets[1].status).toBe('locked');
+    expect(res.body.incidents[0].tickets[2].status).toBe('locked');
   });
 
   it('emits incident:updated on incident creation and ticket completion', async () => {
     const onIncidentUpdated = vi.fn();
-    const mockGenerateContent = vi.fn().mockResolvedValueOnce({
-      functionCalls: [],
-      candidates: [
-        {
-          content: {
-            role: 'model',
-            parts: [{ text: 'Duvvada Railway Gate — Akkada janam unnara?' }],
+    const mockGenerateContent = vi
+      .fn()
+      .mockResolvedValueOnce({
+        functionCalls: [
+          {
+            name: 'createIncident',
+            args: { type: 'live_wire_water', landmarkText: 'Duvvada' },
           },
-        },
-      ],
-    });
+        ],
+        candidates: [],
+      })
+      .mockResolvedValueOnce({
+        functionCalls: [],
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [{ text: 'Duvvada Railway Gate — Akkada janam unnara?' }],
+            },
+          },
+        ],
+      });
 
     const app = createApp({
       llmClient: { generateContent: mockGenerateContent },

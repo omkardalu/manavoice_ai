@@ -6,6 +6,15 @@ export const INCIDENT_TYPES = [
   'power_outage',
   'water_leak',
   'blocked_drain',
+  'gas_leak',
+  'fire',
+  'fallen_tree',
+  'flooding',
+  'canal_breach',
+  'road_damage',
+  'garbage',
+  'dead_animal',
+  'other',
 ];
 
 export const INCIDENT_PRIORITIES = ['normal', 'high', 'critical'];
@@ -120,6 +129,10 @@ const incidentSchema = new mongoose.Schema(
         },
       ],
       default: [],
+    },
+    situation: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
     },
   },
   { timestamps: true }

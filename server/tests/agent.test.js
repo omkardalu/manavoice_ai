@@ -22,13 +22,18 @@ describe('agent service', () => {
   });
 
   it('validates createIncident tool arguments', () => {
-    expect(VALID_INCIDENT_TYPES).toEqual([
-      'live_wire_water',
-      'fallen_pole',
-      'power_outage',
-      'water_leak',
-      'blocked_drain',
-    ]);
+    expect(VALID_INCIDENT_TYPES).toEqual(
+      expect.arrayContaining([
+        'live_wire_water',
+        'fallen_pole',
+        'power_outage',
+        'water_leak',
+        'blocked_drain',
+        'gas_leak',
+        'fire',
+        'other',
+      ])
+    );
 
     expect(
       validateCreateIncidentArgs({ type: 'power_outage', landmarkText: '  Gajuwaka  ' })

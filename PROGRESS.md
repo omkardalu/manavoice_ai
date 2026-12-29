@@ -110,8 +110,20 @@
 - [x] AI check: tests pass (command and result: `npm --prefix server test` -> 19 files, 106 tests passed; `npm --prefix client run build` -> succeeded)
 - [ ] My check: pending (awaiting review of safety text)
 
-## Stage 12: Extensions
-- [ ] 12.1 STOP and ask before starting (real phone calls / streaming audio)
+## Stage 12: Situation-aware triage and department dispatch
+- [x] 12.1 Structured situation record (17 yes/no/unknown fields + notes) updated by Gemini each turn, validated in code, unknown electrical danger counts as yes
+- [x] 12.2 Conversation: acknowledge + fixed safety advice + one question, Telugu/Tenglish, never re-ask answered facts, danger ticket as soon as location known, max 3 questions then summary + single confirm, new danger re-warns and raises priority, offline rule-based warning
+- [x] 12.3 `server/src/data/departments.js` with 10 departments + needs_review, helplines, actions and sources (GVMC 1800-4250-0009 and LPG 1906 verified from official sites; other official sites unreachable on 2026-12-30 and marked verified: false for re-confirmation)
+- [x] 12.4 Code-decided ticket planner: dependency array `dependsOn`, all-done unlocking, add-only sync without losing completed tickets, relock on new electrical danger, needs_review fallback ticket
+- [x] 12.5 Hazard-overlap dedup at same landmark or within 200 m, new hazards add tickets, needs_review never merges, dashboard shows parent incident, tickets by department, waiting-for, situation record and department queues
+- [x] 12.6 Honesty: replies say "report logged for the X team", never claim a department was contacted; life-danger helplines come first
+- [x] 12.7 Tests: burst pipe + flood + live wire, tree on wires, power cut only, blocked drain only, gas leak, danger first mentioned on turn 3, vague opening; all old and new tests run
+
+- [x] AI check: tests pass (command and result: `npm --prefix server test` -> 20 files, 117 tests passed; `npm --prefix client run build` -> succeeded; pre-stage-12 tag created and pushed)
+- [ ] My check: pending (awaiting review of safety text and test results)
+
+## Stage 13: Extensions
+- [ ] 13.1 STOP and ask before starting (real phone calls / streaming audio)
 
 - [ ] AI check: N/A
 - [ ] My check: confirmed whether to proceed

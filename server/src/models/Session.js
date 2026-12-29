@@ -113,6 +113,10 @@ const sessionSchema = new mongoose.Schema(
         default: null,
       },
     },
+    situation: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
   },
   { timestamps: true }
 );

@@ -6,9 +6,11 @@ import { createApp } from '../src/app.js';
 import { Incident } from '../src/models/Incident.js';
 import { Ticket } from '../src/models/Ticket.js';
 import {
-  TICKET_TEMPLATES,
+  completeTicket,
   createTicketsForIncident,
+  planTickets,
 } from '../src/services/dispatch.js';
+import { deriveSituationFromLegacy } from '../src/services/situation.js';
 
 let mongoServer;
 
@@ -28,21 +30,34 @@ afterAll(async () => {
   }
 });
 
-describe('dispatch service and POST /api/tickets/:id/done', () => {
-  it('defines 3-step parent-child template for live_wire_water and 1-step for others', () => {
-    expect(TICKET_TEMPLATES.live_wire_water).toHaveLength(3);
-    expect(TICKET_TEMPLATES.live_wire_water.map((t) => t.department)).toEqual([
-      'energy',
-      'water',
-      'energy',
+describe('dispatch planner and POST /api/tickets/:id/done', () => {
+  it('plans dependency-ordered tickets by department from the situation record', () => {
+    const liveWire = planTickets(deriveSituationFromLegacy('live_wire_water'));
+    expect(liveWire.map((t) => t.key)).toEqual([
+      'cordon',
+      'isolate',
+      'repair_lines',
+      'restore_power',
     ]);
-    expect(TICKET_TEMPLATES.power_outage).toHaveLength(1);
-    expect(TICKET_TEMPLATES.water_leak).toHaveLength(1);
-    expect(TICKET_TEMPLATES.blocked_drain).toHaveLength(1);
-    expect(TICKET_TEMPLATES.fallen_pole).toHaveLength(1);
+    expect(liveWire[0]).toMatchObject({ department: 'works', dependsOn: [] });
+    expect(liveWire[1]).toMatchObject({ department: 'energy', dependsOn: [] });
+    expect(liveWire[2].dependsOn).toEqual(['isolate']);
+    expect(liveWire[3].dependsOn).toEqual([
+      'cordon',
+      'isolate',
+      'repair_lines',
+    ]);
+
+    const drain = planTickets(deriveSituationFromLegacy('blocked_drain'));
+    expect(drain).toHaveLength(1);
+    expect(drain[0]).toMatchObject({
+      key: 'drain',
+      department: 'drainage',
+      dependsOn: [],
+    });
   });
 
-  it('creates chained tickets with only step 1 ready and is idempotent', async () => {
+  it('creates tickets idempotently with only ready steps unlocked', async () => {
     const incident = await Incident.create({
       type: 'live_wire_water',
       landmarkText: 'Duvvada Railway Gate',
@@ -51,20 +66,21 @@ describe('dispatch service and POST /api/tickets/:id/done', () => {
     });
 
     const first = await createTicketsForIncident(incident);
-    expect(first).toHaveLength(3);
-    expect(first[0].status).toBe('ready');
-    expect(first[0].dependsOn).toBeNull();
-    expect(first[1].status).toBe('locked');
-    expect(first[1].dependsOn.toString()).toBe(first[0]._id.toString());
-    expect(first[2].status).toBe('locked');
-    expect(first[2].dependsOn.toString()).toBe(first[1]._id.toString());
+    expect(first).toHaveLength(4);
+    expect(first.map((t) => t.status)).toEqual([
+      'ready',
+      'ready',
+      'locked',
+      'locked',
+    ]);
+    expect(Array.isArray(first[2].dependsOn)).toBe(true);
 
     const second = await createTicketsForIncident(incident);
-    expect(second).toHaveLength(3);
-    expect(await Ticket.countDocuments({ incidentId: incident._id })).toBe(3);
+    expect(second).toHaveLength(4);
+    expect(await Ticket.countDocuments({ incidentId: incident._id })).toBe(4);
   });
 
-  it('rejects completing a locked ticket and unlocks sequence until awaiting_verification', async () => {
+  it('rejects locked tickets and unlocks only when all dependencies are done', async () => {
     const app = createApp();
     const incident = await Incident.create({
       type: 'live_wire_water',
@@ -74,46 +90,44 @@ describe('dispatch service and POST /api/tickets/:id/done', () => {
       status: 'open',
     });
 
-    const [t1, t2, t3] = await createTicketsForIncident(incident);
+    const [cordon, isolate, repair, restore] =
+      await createTicketsForIncident(incident);
 
-    // Locked tickets must be rejected
-    const lockedRes = await request(app).post(`/api/tickets/${t2._id}/done`);
+    const lockedRes = await request(app).post(`/api/tickets/${repair._id}/done`);
     expect(lockedRes.status).toBe(409);
     expect(lockedRes.body.error).toMatch(/locked/i);
 
-    const lockedRes3 = await request(app).post(`/api/tickets/${t3._id}/done`);
-    expect(lockedRes3.status).toBe(409);
+    const lockedRestore = await request(app).post(
+      `/api/tickets/${restore._id}/done`
+    );
+    expect(lockedRestore.status).toBe(409);
 
-    // Complete step 1 -> unlocks step 2
-    const done1 = await request(app).post(`/api/tickets/${t1._id}/done`);
-    expect(done1.status).toBe(200);
-    expect(done1.body.ticket.status).toBe('done');
-    expect(done1.body.unlockedTicket._id).toBe(t2._id.toString());
-    expect(done1.body.unlockedTicket.status).toBe('ready');
-    expect(done1.body.incident.status).toBe('open');
+    const doneCordon = await request(app).post(`/api/tickets/${cordon._id}/done`);
+    expect(doneCordon.status).toBe(200);
+    expect(doneCordon.body.incident.status).toBe('open');
 
-    // Step 3 is still locked until step 2 is done
-    const stillLocked3 = await request(app).post(`/api/tickets/${t3._id}/done`);
-    expect(stillLocked3.status).toBe(409);
+    const doneIsolate = await request(app).post(`/api/tickets/${isolate._id}/done`);
+    expect(doneIsolate.status).toBe(200);
+    expect(
+      doneIsolate.body.unlockedTickets.some((t) => t._id === repair._id.toString())
+    ).toBe(true);
 
-    // Complete step 2 -> unlocks step 3
-    const done2 = await request(app).post(`/api/tickets/${t2._id}/done`);
-    expect(done2.status).toBe(200);
-    expect(done2.body.unlockedTicket._id).toBe(t3._id.toString());
-    expect(done2.body.unlockedTicket.status).toBe('ready');
-    expect(done2.body.incident.status).toBe('open');
+    const doneRepair = await request(app).post(`/api/tickets/${repair._id}/done`);
+    expect(doneRepair.status).toBe(200);
+    expect(
+      doneRepair.body.unlockedTickets.some((t) => t._id === restore._id.toString())
+    ).toBe(true);
+    expect(doneRepair.body.incident.status).toBe('open');
 
-    // Complete step 3 -> incident becomes awaiting_verification
-    const done3 = await request(app).post(`/api/tickets/${t3._id}/done`);
-    expect(done3.status).toBe(200);
-    expect(done3.body.unlockedTicket).toBeNull();
-    expect(done3.body.incident.status).toBe('awaiting_verification');
+    const doneRestore = await request(app).post(`/api/tickets/${restore._id}/done`);
+    expect(doneRestore.status).toBe(200);
+    expect(doneRestore.body.incident.status).toBe('awaiting_verification');
 
     const refreshed = await Incident.findById(incident._id);
     expect(refreshed.status).toBe('awaiting_verification');
   });
 
-  it('single-department incident transitions to awaiting_verification after one ticket', async () => {
+  it('single-ticket incident transitions to awaiting_verification after one ticket', async () => {
     const app = createApp();
     const incident = await Incident.create({
       type: 'blocked_drain',
@@ -122,11 +136,14 @@ describe('dispatch service and POST /api/tickets/:id/done', () => {
     });
 
     const [t1] = await createTicketsForIncident(incident);
-    expect(t1.department).toBe('municipal');
+    expect(t1.department).toBe('drainage');
     expect(t1.status).toBe('ready');
 
     const res = await request(app).post(`/api/tickets/${t1._id}/done`);
     expect(res.status).toBe(200);
     expect(res.body.incident.status).toBe('awaiting_verification');
+
+    const result = await completeTicket(t1._id.toString());
+    expect(result.ok).toBe(false);
   });
 });

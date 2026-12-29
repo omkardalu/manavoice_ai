@@ -115,6 +115,17 @@ export async function getLandmarks() {
   return data.landmarks || [];
 }
 
+export async function getDepartments() {
+  const res = await fetch(`${API_URL}/api/departments`, {
+    headers: adminHeaders(),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Failed to load departments (${res.status})`);
+  }
+  return data.departments || [];
+}
+
 export async function assignIncidentLocation({ incidentId, landmarkId }) {
   const res = await fetch(`${API_URL}/api/incidents/${incidentId}/location`, {
     method: 'PATCH',

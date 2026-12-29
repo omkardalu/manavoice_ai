@@ -4,6 +4,7 @@ import {
   API_URL,
   assignIncidentLocation,
   getAdminKey,
+  getDepartments,
   getIncidents,
   getLandmarks,
   markTicketDone,
@@ -42,6 +43,35 @@ const TYPE_LABELS = {
   power_outage: 'Power outage',
   water_leak: 'Water leak',
   blocked_drain: 'Blocked drain',
+  gas_leak: 'Gas leak',
+  fire: 'Fire',
+  fallen_tree: 'Fallen tree',
+  flooding: 'Flooding',
+  canal_breach: 'Canal breach',
+  road_damage: 'Road damage',
+  garbage: 'Garbage',
+  dead_animal: 'Dead animal',
+  other: 'Other',
+};
+
+const SITUATION_LABELS = {
+  liveWire: 'Live wire',
+  electricityNearWater: 'Electricity near water',
+  fallenPole: 'Fallen pole',
+  fallenTree: 'Fallen tree',
+  pipeBurst: 'Pipe burst',
+  flooding: 'Flooding',
+  blockedDrain: 'Blocked drain',
+  powerOut: 'Power out',
+  sparking: 'Sparking',
+  fire: 'Fire',
+  gasLeak: 'Gas leak',
+  canalBreach: 'Canal breach',
+  roadDamage: 'Road damage',
+  garbage: 'Garbage',
+  deadAnimal: 'Dead animal',
+  injured: 'Injured',
+  trapped: 'Trapped',
 };
 
 export default function Dashboard() {
@@ -56,6 +86,7 @@ export default function Dashboard() {
   const [adminKeyInput, setAdminKeyInput] = useState(getAdminKey);
   const [appliedAdminKey, setAppliedAdminKey] = useState(getAdminKey);
   const [landmarks, setLandmarks] = useState([]);
+  const [departments, setDepartments] = useState([]);
   const [assignSelections, setAssignSelections] = useState({});
   const [busyAssignId, setBusyAssignId] = useState(null);
 
@@ -115,6 +146,13 @@ export default function Dashboard() {
       .catch(() => {
         // Landmarks are only needed for assigning needs_review incidents.
       });
+    getDepartments()
+      .then((list) => {
+        if (active) setDepartments(list);
+      })
+      .catch(() => {
+        // Department names fall back to raw ids.
+      });
     return () => {
       active = false;
     };
@@ -170,6 +208,17 @@ export default function Dashboard() {
     }
   }
 
+  const deptById = Object.fromEntries(departments.map((d) => [d.id, d]));
+  const queueByDept = {};
+  for (const inc of incidents) {
+    for (const ticket of inc.tickets || []) {
+      if (ticket.status === 'ready') {
+        if (!queueByDept[ticket.department]) queueByDept[ticket.department] = [];
+        queueByDept[ticket.department].push({ inc, ticket });
+      }
+    }
+  }
+
   return (
     <section className="mx-auto w-full max-w-4xl space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
@@ -221,8 +270,42 @@ export default function Dashboard() {
 
       <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800">
         Demo data: all feeder IDs (MOCK-FDR-*), wards, water zones and ETAs are
-        mock values.
+        mock values. Reports are logged for department teams; no real
+        department is contacted.
       </div>
+
+      {Object.keys(queueByDept).length > 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <h3 className="text-sm font-semibold text-slate-900">
+            Department queues (ready work)
+          </h3>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            {Object.entries(queueByDept).map(([dept, items]) => (
+              <div
+                key={dept}
+                className="rounded-xl border border-slate-200 bg-slate-50 p-3"
+              >
+                <p className="text-xs font-semibold text-slate-800">
+                  {deptById[dept]?.name || dept}
+                </p>
+                {deptById[dept]?.helpline && (
+                  <p className="text-[11px] text-slate-500">
+                    Helpline: {deptById[dept].helpline}
+                  </p>
+                )}
+                <ul className="mt-1.5 space-y-1">
+                  {items.map(({ inc, ticket }) => (
+                    <li key={ticket._id} className="text-xs text-slate-700">
+                      <span className="font-medium">{ticket.action}</span> —{' '}
+                      {inc.landmarkText || 'Unknown location'}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {loading && (
         <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
@@ -469,6 +552,37 @@ export default function Dashboard() {
                 </div>
               )}
 
+              {incident.situation && (
+                <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <p className="text-xs font-medium text-slate-500">
+                    Situation record
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {Object.entries(SITUATION_LABELS).map(([key, label]) => {
+                      const value = incident.situation[key] || 'unknown';
+                      if (value === 'unknown') return null;
+                      return (
+                        <span
+                          key={key}
+                          className={`rounded-full px-2 py-0.5 text-[11px] ${
+                            value === 'yes'
+                              ? 'bg-red-100 text-red-800'
+                              : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {label}: {value}
+                        </span>
+                      );
+                    })}
+                  </div>
+                  {incident.situation.notes && (
+                    <p className="mt-1.5 text-xs text-slate-600">
+                      Notes: {incident.situation.notes}
+                    </p>
+                  )}
+                </div>
+              )}
+
               {incident.triageAnswers && incident.triageAnswers.length > 0 && (
                 <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <p className="text-xs font-medium text-slate-500">
@@ -525,51 +639,84 @@ export default function Dashboard() {
               )}
 
               {incident.tickets && incident.tickets.length > 0 && (
-                <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
+                <div className="mt-4 space-y-3 border-t border-slate-100 pt-3">
                   <p className="text-xs font-medium text-slate-500">
-                    Dispatch ticket sequence
+                    Child tickets by department
                   </p>
-                  {incident.tickets.map((ticket) => {
-                    const isReady = ticket.status === 'ready';
-                    const isBusy = busyTicketId === ticket._id;
-
+                  {[...new Map(
+                    incident.tickets.map((ticket) => [
+                      ticket.department,
+                      incident.tickets.filter(
+                        (t) => t.department === ticket.department
+                      ),
+                    ])
+                  ).entries()].map(([dept, deptTickets]) => {
+                    const ticketById = new Map(
+                      incident.tickets.map((t) => [String(t._id), t])
+                    );
                     return (
                       <div
-                        key={ticket._id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
+                        key={dept}
+                        className="rounded-xl border border-slate-200 bg-white p-2.5"
                       >
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-900 text-[11px] font-semibold text-white">
-                            {ticket.step}
-                          </span>
-                          <span className="rounded bg-white px-1.5 py-0.5 font-medium uppercase text-slate-700 border border-slate-200">
-                            {ticket.department}
-                          </span>
-                          <span className="font-medium text-slate-800">
-                            {ticket.action}
-                          </span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                              TICKET_STATUS_STYLES[ticket.status] ||
-                              TICKET_STATUS_STYLES.locked
-                            }`}
-                          >
-                            {ticket.status}
-                          </span>
-                        </div>
+                        <p className="text-xs font-semibold text-slate-800">
+                          {deptById[dept]?.name || dept}
+                        </p>
+                        <div className="mt-2 space-y-2">
+                          {deptTickets.map((ticket) => {
+                            const isReady = ticket.status === 'ready';
+                            const isBusy = busyTicketId === ticket._id;
+                            const waitingFor = (ticket.dependsOn || [])
+                              .map((id) => ticketById.get(String(id)))
+                              .filter((dep) => dep && dep.status !== 'done');
 
-                        <button
-                          type="button"
-                          disabled={!isReady || isBusy}
-                          onClick={() => handleDone(ticket._id)}
-                          className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"
-                        >
-                          {isBusy
-                            ? 'Saving...'
-                            : ticket.status === 'done'
-                              ? 'Done'
-                              : 'Mark done'}
-                        </button>
+                            return (
+                              <div
+                                key={ticket._id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+                              >
+                                <div className="flex flex-wrap items-center gap-2 text-xs">
+                                  <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-900 text-[11px] font-semibold text-white">
+                                    {ticket.step}
+                                  </span>
+                                  <span className="font-medium text-slate-800">
+                                    {ticket.action}
+                                  </span>
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                      TICKET_STATUS_STYLES[ticket.status] ||
+                                      TICKET_STATUS_STYLES.locked
+                                    }`}
+                                  >
+                                    {ticket.status}
+                                  </span>
+                                  {ticket.status === 'locked' &&
+                                    waitingFor.length > 0 && (
+                                      <span className="text-[11px] text-amber-700">
+                                        waiting for:{' '}
+                                        {waitingFor
+                                          .map((dep) => dep.action)
+                                          .join(', ')}
+                                      </span>
+                                    )}
+                                </div>
+
+                                <button
+                                  type="button"
+                                  disabled={!isReady || isBusy}
+                                  onClick={() => handleDone(ticket._id)}
+                                  className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+                                >
+                                  {isBusy
+                                    ? 'Saving...'
+                                    : ticket.status === 'done'
+                                      ? 'Done'
+                                      : 'Mark done'}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     );
                   })}

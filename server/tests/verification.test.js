@@ -88,10 +88,12 @@ describe('verification service and POST /api/incidents/:id/verify', () => {
     expect(res.body.incident.etaMinutes).toBe(45);
 
     const updatedTickets = await Ticket.find({ incidentId: incident._id }).sort({ step: 1 });
+    expect(updatedTickets).toHaveLength(4);
     expect(updatedTickets[0].status).toBe('ready');
-    expect(updatedTickets[1].status).toBe('locked');
+    expect(updatedTickets[1].status).toBe('ready');
     expect(updatedTickets[2].status).toBe('locked');
-    expect(tickets).toHaveLength(3);
+    expect(updatedTickets[3].status).toBe('locked');
+    expect(Array.isArray(updatedTickets[2].dependsOn)).toBe(true);
     expect(onIncidentUpdated).toHaveBeenCalledTimes(1);
   });
 

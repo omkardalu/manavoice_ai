@@ -127,6 +127,199 @@ export const TRIAGE_FACTS = {
       },
     },
   ],
+  gas_leak: [
+    {
+      id: 'anyone_hurt',
+      question: {
+        te: 'ఎవరికైనా గాయం అయ్యిందా?',
+        tenglish: 'Evarikaina gayam ayyinda?',
+      },
+    },
+    {
+      id: 'anyone_trapped',
+      question: {
+        te: 'ఎవరైనా చిక్కుకున్నారా?',
+        tenglish: 'Evaraina chikkukunnara?',
+      },
+    },
+    {
+      id: 'leak_source',
+      question: {
+        te: 'గ్యాస్ లీక్ ఎక్కడి నుండి వస్తోంది?',
+        tenglish: 'Gas leak ekkadi nundi vastundi?',
+      },
+    },
+  ],
+  fire: [
+    {
+      id: 'anyone_trapped',
+      question: {
+        te: 'ఎవరైనా చిక్కుకున్నారా?',
+        tenglish: 'Evaraina chikkukunnara?',
+      },
+    },
+    {
+      id: 'anyone_hurt',
+      question: {
+        te: 'ఎవరికైనా గాయం అయ్యిందా?',
+        tenglish: 'Evarikaina gayam ayyinda?',
+      },
+    },
+    {
+      id: 'fire_spread',
+      question: {
+        te: 'మంట ఎంత దూరం పాకింది?',
+        tenglish: 'Manta entha dooram paakinchindi?',
+      },
+    },
+  ],
+  fallen_tree: [
+    {
+      id: 'near_wires',
+      question: {
+        te: 'దగ్గరలో కరెంట్ వైర్లు ఉన్నాయా?',
+        tenglish: 'Daggarlo current wires unnatunnaya?',
+      },
+    },
+    {
+      id: 'road_blocked',
+      question: {
+        te: 'రోడ్డు బ్లాక్ అయిందా?',
+        tenglish: 'Road block ayyinda?',
+      },
+    },
+    {
+      id: 'anyone_hurt',
+      question: {
+        te: 'ఎవరికైనా గాయం అయ్యిందా?',
+        tenglish: 'Evarikaina gayam ayyinda?',
+      },
+    },
+  ],
+  flooding: [
+    {
+      id: 'near_wires',
+      question: {
+        te: 'నీటి దగ్గర కరెంట్ వైర్లు ఉన్నాయా?',
+        tenglish: 'Neeti daggara current wires unnatunnaya?',
+      },
+    },
+    {
+      id: 'anyone_trapped',
+      question: {
+        te: 'ఎవరైనా చిక్కుకున్నారా?',
+        tenglish: 'Evaraina chikkukunnara?',
+      },
+    },
+    {
+      id: 'how_deep',
+      question: {
+        te: 'నీరు ఎంత లోతుగా ఉంది?',
+        tenglish: 'Neeru entha deep ga undi?',
+      },
+    },
+  ],
+  canal_breach: [
+    {
+      id: 'anyone_trapped',
+      question: {
+        te: 'ఎవరైనా చిక్కుకున్నారా?',
+        tenglish: 'Evaraina chikkukunnara?',
+      },
+    },
+    {
+      id: 'near_electrical',
+      question: {
+        te: 'దగ్గరలో కరెంట్ వైర్ లేదా స్తంభం ఉందా?',
+        tenglish: 'Daggarlo current wire leda sthambham unda?',
+      },
+    },
+    {
+      id: 'how_deep',
+      question: {
+        te: 'నీరు ఎంత లోతుగా ఉంది?',
+        tenglish: 'Neeru entha deep ga undi?',
+      },
+    },
+  ],
+  road_damage: [
+    {
+      id: 'anyone_hurt',
+      question: {
+        te: 'ఎవరికైనా గాయం అయ్యిందా?',
+        tenglish: 'Evarikaina gayam ayyinda?',
+      },
+    },
+    {
+      id: 'near_electrical',
+      question: {
+        te: 'దగ్గరలో కరెంట్ వైర్ లేదా స్తంభం ఉందా?',
+        tenglish: 'Daggarlo current wire leda sthambham unda?',
+      },
+    },
+    {
+      id: 'road_blocked',
+      question: {
+        te: 'రోడ్డు పూర్తిగా బ్లాక్ అయిందా?',
+        tenglish: 'Road poorthiga block ayyinda?',
+      },
+    },
+  ],
+  garbage: [
+    {
+      id: 'near_homes',
+      question: {
+        te: 'ఇది ఇళ్లకి దగ్గరగా ఉందా?',
+        tenglish: 'Idi illaki daggaraga unda?',
+      },
+    },
+    {
+      id: 'how_much',
+      question: {
+        te: 'చెత్త ఎంత ఎక్కువగా ఉంది?',
+        tenglish: 'Chetta entha ekkuvaga undi?',
+      },
+    },
+  ],
+  dead_animal: [
+    {
+      id: 'road_blocked_by_animal',
+      question: {
+        te: 'ఇది రోడ్డుపై ఉందా?',
+        tenglish: 'Idi road paina unda?',
+      },
+    },
+    {
+      id: 'near_water',
+      question: {
+        te: 'ఇది నీటి దగ్గర ఉందా?',
+        tenglish: 'Idi neeti daggara unda?',
+      },
+    },
+  ],
+  other: [
+    {
+      id: 'anyone_hurt',
+      question: {
+        te: 'ఎవరికైనా గాయం అయ్యిందా?',
+        tenglish: 'Evarikaina gayam ayyinda?',
+      },
+    },
+    {
+      id: 'anyone_trapped',
+      question: {
+        te: 'ఎవరైనా చిక్కుకున్నారా?',
+        tenglish: 'Evaraina chikkukunnara?',
+      },
+    },
+    {
+      id: 'location_detail',
+      question: {
+        te: 'ఇంకొంచెం ఖచ్చితంగా చెప్పగలరా?',
+        tenglish: 'Inkonchem exact ga cheppagalara?',
+      },
+    },
+  ],
 };
 
 // Reviewed safety advice. Gemini must use these lines verbatim and must not
@@ -156,6 +349,36 @@ export const SAFETY_ADVICE = {
     te: 'తెరిచిన మ్యాన్‌హోల్ లేదా కరెంట్ దగ్గర ఉన్న నీటిలో నడవకండి. ప్రమాదం ఉంటే 112కి కాల్ చేయండి.',
     tenglish:
       'Terichina manhole leda current daggara unna neetilo nadavakandi. Pramadam unte 112 ki call cheyandi.',
+  },
+  gas_leak: {
+    te: 'గ్యాస్ లీక్ ఉంటే స్విచ్‌లు లేదా మంట వెలిగించకండి. వెంటనే బయటకు వెళ్లి 1906కి కాల్ చేయండి. ప్రాణాపాయం ఉంటే 112కి కాల్ చేయండి.',
+    tenglish:
+      'Gas leak unte switches leda manta veliginchakandi. Venthane bayataki velli 1906 ki call cheyandi. Pranapayam unte 112 ki call cheyandi.',
+  },
+  fire: {
+    te: 'మంట లేదా పొగ ఉంటే దూరంగా ఉండండి. వెంటనే 101కి, ప్రాణాపాయం ఉంటే 112కి కాల్ చేయండి.',
+    tenglish:
+      'Manta leda poga unte dooranga undandi. Venthane 101 ki, pranapayam unte 112 ki call cheyandi.',
+  },
+  fallen_tree: {
+    te: 'పడిపోయిన చెట్టు వైర్ల దగ్గర ఉంటే దూరంగా ఉండండి. కరెంట్ ఉన్నట్టే భావించండి. ప్రమాదం ఉంటే 112కి కాల్ చేయండి.',
+    tenglish:
+      'Padipoyina chettu wires daggara unte dooranga undandi. Current unnatte bhavinchandi. Pramadam unte 112 ki call cheyandi.',
+  },
+  flooding: {
+    te: 'నీటిలో కరెంట్ తగిలే అవకాశం ఉంటే ఆ ప్రదేశంలో నడవకండి. ప్రాణాపాయం ఉంటే 112కి కాల్ చేయండి.',
+    tenglish:
+      'Neetilo current tagile avakasam unte aa pradesam lo nadavakandi. Pranapayam unte 112 ki call cheyandi.',
+  },
+  canal_breach: {
+    te: 'కాలువ గట్టు తెగిన ప్రదేశానికి దూరంగా ఉండండి. ప్రాణాపాయం ఉంటే 112కి కాల్ చేయండి.',
+    tenglish:
+      'Kaaluva gattu thegina pradesaniki dooranga undandi. Pranapayam unte 112 ki call cheyandi.',
+  },
+  road_damage: {
+    te: 'రోడ్డు పాడైన ప్రదేశంలో జాగ్రత్తగా ఉండండి, ప్రమాదం ఉంటే 112కి కాల్ చేయండి.',
+    tenglish:
+      'Road paadina pradesam lo jagrathaga undandi, pramadam unte 112 ki call cheyandi.',
   },
   general: {
     te: 'ప్రాణాపాయం ఉంటే వెంటనే 112కి, గాయం ఉంటే 108కి కాల్ చేయండి.',

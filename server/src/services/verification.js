@@ -196,11 +196,14 @@ export async function verifyIncident({ incidentId, callerId, answer = '' }) {
       incident.verificationRound = currentRound + 1;
     }
 
+    const NEVER_LOCKED = new Set(['medical', 'fire', 'gas', 'police']);
     const tickets = await Ticket.find({ incidentId: incident._id }).sort({
       step: 1,
     });
     for (const ticket of tickets) {
-      ticket.status = ticket.step === 1 ? 'ready' : 'locked';
+      const noDeps = !ticket.dependsOn || ticket.dependsOn.length === 0;
+      ticket.status =
+        noDeps || NEVER_LOCKED.has(ticket.department) ? 'ready' : 'locked';
       await ticket.save();
     }
   } else if (incident.status === 'awaiting_verification') {

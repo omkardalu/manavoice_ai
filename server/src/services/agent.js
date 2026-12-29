@@ -1,6 +1,7 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { config } from '../config.js';
 import { INCIDENT_TYPES } from '../models/Incident.js';
+import { SITUATION_FIELDS, validateSituation } from './situation.js';
 
 export const VALID_INCIDENT_TYPES = [...INCIDENT_TYPES];
 export const HISTORY_LIMIT = 12;
@@ -61,10 +62,12 @@ export const SYSTEM_PROMPT = [
   "Reply briefly in the caller's language: Telugu script if they write in Telugu, or Tenglish (Telugu written in English letters) if they write in Tenglish or English.",
   'This is a real triage conversation: acknowledge what the caller said, give any urgent safety step only from the approved safety advice provided, then ask one question at a time.',
   'Never ask for pin codes or feeder IDs.',
-  'Never invent an ETA, status update or safety advice.',
+  'Never invent an ETA, status update or safety advice, and never invent a department or helpline number.',
+  'Say "report logged for the team" — never say a department was contacted.',
   'When the problem type and area or landmark are mentioned (for example "Gajuwaka lo current ledu" means power_outage at Gajuwaka), call the createIncident tool with only the place or landmark name in landmarkText, not a full sentence.',
-  'Problem types: live_wire_water, fallen_pole, power_outage, water_leak, blocked_drain.',
-  'If the caller already mentioned answers to triage questions, include them in facts as fact/answer pairs; never ask again for a fact already given.',
+  'One report can have several hazards. Fill the situation record fields (liveWire, electricityNearWater, fallenPole, fallenTree, pipeBurst, flooding, blockedDrain, powerOut, sparking, fire, gasLeak, canalBreach, roadDamage, garbage, deadAnimal, injured, trapped) with yes, no or unknown; use notes for the caller\'s own words.',
+  'Problem types: live_wire_water, fallen_pole, power_outage, water_leak, blocked_drain, gas_leak, fire, fallen_tree, flooding, canal_breach, road_damage, garbage, dead_animal, other.',
+  'If the caller already mentioned answers to triage questions, include them in facts as fact/answer pairs and in the situation record; never ask again for a fact already given.',
 ].join(' ');
 
 export const CREATE_INCIDENT_TOOL = {
@@ -96,8 +99,45 @@ export const CREATE_INCIDENT_TOOL = {
           required: ['fact', 'answer'],
         },
       },
+      situation: {
+        type: Type.OBJECT,
+        description:
+          'Structured situation record. Each field is yes, no or unknown; unknown electrical danger counts as yes.',
+        properties: Object.fromEntries([
+          ...SITUATION_FIELDS.map((field) => [
+            field,
+            { type: Type.STRING, enum: ['yes', 'no', 'unknown'] },
+          ]),
+          ['notes', { type: Type.STRING, description: "Caller's own words" }],
+          ['location', { type: Type.STRING }],
+        ]),
+      },
     },
     required: ['type', 'landmarkText'],
+  },
+};
+
+export const UPDATE_SITUATION_TOOL = {
+  name: 'updateSituation',
+  description:
+    'Update the structured situation record from the caller\'s latest message and provide the reply text.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      situation: {
+        type: Type.OBJECT,
+        properties: Object.fromEntries([
+          ...SITUATION_FIELDS.map((field) => [
+            field,
+            { type: Type.STRING, enum: ['yes', 'no', 'unknown'] },
+          ]),
+          ['notes', { type: Type.STRING }],
+          ['location', { type: Type.STRING }],
+        ]),
+      },
+      reply: { type: Type.STRING, description: 'Reply to the caller' },
+    },
+    required: ['reply'],
   },
 };
 
@@ -137,6 +177,14 @@ export function validateCreateIncidentArgs(args) {
       facts.push({ fact, answer });
     }
     value.facts = facts;
+  }
+
+  if (args.situation !== undefined) {
+    const checked = validateSituation(args.situation);
+    if (!checked.ok) {
+      return { ok: false, error: checked.error };
+    }
+    if (checked.value) value.situation = checked.value;
   }
 
   return {
@@ -243,7 +291,8 @@ export function buildTriagePrompt({
     'Write ONE short reply (1-3 sentences). Do not use bullet points.',
     'First acknowledge what the caller just said in one short sentence.',
     `Include this approved safety advice exactly, word for word: "${safetyAdvice}". Do not add any other safety advice.`,
-    'Never ask for pin codes or feeder IDs. Never invent an ETA or status update.',
+    'Never ask for pin codes or feeder IDs. Never invent an ETA or status update, and never invent a department or helpline number.',
+    'Say "report logged for the team" — never say a department was contacted.',
     'Ask only one question in the whole reply.',
   ];
 
@@ -283,9 +332,21 @@ export async function generateTriageReply({
   const response = await client.generateContent({
     contents,
     systemInstruction,
-    tools: [],
+    tools: [{ functionDeclarations: [UPDATE_SITUATION_TOOL] }],
   });
-  return extractText(response);
+
+  const calls = response?.functionCalls || [];
+  const update = calls.find((call) => call?.name === 'updateSituation');
+  if (update) {
+    const checked = validateSituation(update.args?.situation);
+    const reply =
+      typeof update.args?.reply === 'string' && update.args.reply.trim()
+        ? update.args.reply.trim()
+        : extractText(response);
+    return { reply, situation: checked.ok ? checked.value : null };
+  }
+
+  return { reply: extractText(response), situation: null };
 }
 
 export async function runAgentTurn({

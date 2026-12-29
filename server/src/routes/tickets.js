@@ -18,6 +18,7 @@ export function createTicketsRouter({ onIncidentUpdated } = {}) {
       return res.json({
         ticket: result.ticket,
         unlockedTicket: result.unlockedTicket,
+        unlockedTickets: result.unlockedTickets || [],
         incident: result.incident,
       });
     } catch (err) {

@@ -327,7 +327,7 @@ describe('POST /api/turn', () => {
     expect(incident.type).toBe('live_wire_water');
     expect(incident.priority).toBe('critical');
     expect(incident.feederId).toBe('MOCK-FDR-DV01');
-    expect(await Ticket.countDocuments({ incidentId: incident._id })).toBe(3);
+    expect(await Ticket.countDocuments({ incidentId: incident._id })).toBe(4);
   });
 
   it('upgrades an existing session incident to critical on first hazard', async () => {

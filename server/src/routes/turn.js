@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { Incident } from '../models/Incident.js';
 import { Landmark } from '../models/Landmark.js';
 import { Session } from '../models/Session.js';
+import { Ticket } from '../models/Ticket.js';
+import { getDepartment } from '../data/departments.js';
 import {
   classifyIncidentTypeFallback,
   generateTriageReply,
@@ -9,13 +11,24 @@ import {
 } from '../services/agent.js';
 import {
   createNeedsReviewIncident,
-  createOrMergeGeocodedIncident,
   createOrMergeIncident,
+  createOrMergeSituationIncident,
   getMockEtaMinutes,
 } from '../services/dedup.js';
-import { createTicketsForIncident } from '../services/dispatch.js';
+import {
+  createTicketsForIncident,
+  syncTicketsForIncident,
+} from '../services/dispatch.js';
 import { geocodePlace } from '../services/geocode.js';
 import { resolveLandmark } from '../services/landmarks.js';
+import {
+  applyFactAnswerToSituation,
+  deriveSituationFromLegacy,
+  emptySituation,
+  isLifeDanger,
+  mergeSituation,
+  primaryTypeFromSituation,
+} from '../services/situation.js';
 import {
   ambiguousLandmarkReply,
   askNearbyLandmarkReply,
@@ -210,12 +223,24 @@ export async function processTextTurn({
     session.language = 'te';
   }
   const lang = session.language || 'tenglish';
+  session.situation = mergeSituation(session.situation || emptySituation(), {});
 
   const hazardNow = detectHazard(text) || detectDanger(text);
   const firstHazard = hazardNow && !session.safetyWarned;
 
   if (hazardNow) {
     session.safetyWarned = true;
+    const hazardUpdate = { sparking: 'yes' };
+    if (/\bwire\b|live\s*wire|తీగ|వైర్/i.test(text)) {
+      hazardUpdate.liveWire = 'yes';
+    }
+    if (/\bpole\b|స్తంభం/i.test(text)) {
+      hazardUpdate.fallenPole = 'yes';
+    }
+    session.situation = mergeSituation(
+      session.situation || emptySituation(),
+      hazardUpdate
+    );
     if (session.triage?.stage || session.triage?.type) {
       session.triage.danger = true;
     }
@@ -250,38 +275,28 @@ export async function processTextTurn({
     };
   }
 
+  let firstHazardTurn = false;
+
   // 1. First hazard in a session: fixed warning first; if the location is
   // already clear, open a danger triage immediately.
   if (firstHazard && !session.triage?.stage && !session.draft?.awaiting) {
     const match = await resolveLandmark(text);
     if (match.status === 'matched') {
-      const dangerType = classifyIncidentTypeFallback(text) || 'live_wire_water';
-      const reply = await startTriage({
-        type: dangerType,
-        location: {
-          source: 'seeded',
-          landmarkId: match.landmark._id,
-          landmarkText: match.landmark.name,
-        },
-        originalText: text,
-        facts: {},
-        danger: true,
-      });
-      return replyWith(reply, {
+      // Location is already clear: let the agent extract the full situation
+      // (Gemini), keeping danger=true so a ticket is created immediately.
+      firstHazardTurn = true;
+      session.triage = { ...emptyTriage(), danger: true };
+    } else {
+      session.triage = { ...emptyTriage(), danger: true, stage: 'collecting' };
+      const question =
+        lang === 'te'
+          ? 'ఇది ఎక్కడ జరిగింది? దగ్గరలో ఉన్న ల్యాండ్‌మార్క్ చెప్పండి.'
+          : 'Idi ekkada jarigindi? Daggara unna landmark cheppandi.';
+      return replyWith(`${SAFETY_WARNING_TE} ${question}`, {
         incidentId: session.incidentId ? session.incidentId.toString() : null,
         safety: true,
       });
     }
-
-    session.triage = { ...emptyTriage(), danger: true, stage: 'collecting' };
-    const question =
-      lang === 'te'
-        ? 'ఇది ఎక్కడ జరిగింది? దగ్గరలో ఉన్న ల్యాండ్‌మార్క్ చెప్పండి.'
-        : 'Idi ekkada jarigindi? Daggara unna landmark cheppandi.';
-    return replyWith(`${SAFETY_WARNING_TE} ${question}`, {
-      incidentId: session.incidentId ? session.incidentId.toString() : null,
-      safety: true,
-    });
   }
 
   async function safeGeocode(query) {
@@ -315,24 +330,66 @@ export async function processTextTurn({
 
   function nextStepsText() {
     if (lang === 'te') {
-      return 'మీ రిపోర్ట్ నమోదు అయింది, శాఖలకు టికెట్లు సృష్టించాము.';
+      return 'మీ రిపోర్ట్ సంబంధిత శాఖ టీమ్ కోసం నమోదు చేయబడింది.';
     }
-    return 'Mee report register ayindi, departments ki tickets create chesamu.';
+    return 'Your report is logged for the responsible department team.';
+  }
+
+  async function teamsTextForIncident(incidentId) {
+    if (!incidentId) return '';
+    const tickets = await Ticket.find({ incidentId }).lean();
+    const names = [
+      ...new Set(
+        tickets.map((t) => getDepartment(t.department)?.name || t.department)
+      ),
+    ];
+    if (!names.length) return '';
+    if (lang === 'te') {
+      return `రిపోర్ట్ ${names.join(', ')} టీమ్ కోసం నమోదు చేయబడింది.`;
+    }
+    return `Report logged for the ${names.join(', ')} team.`;
   }
 
   async function triageReply(context) {
+    const dangerNow =
+      hazardNow ||
+      isLifeDanger(session.situation || {}) ||
+      Boolean(session.triage?.danger);
     const advice = hazardNow
       ? URGENT_DANGER_WARNING[lang] || URGENT_DANGER_WARNING.tenglish
       : getSafetyAdvice(context.type, lang);
 
     let geminiText = '';
     try {
-      geminiText = await generateTriageReply({
+      const generated = await generateTriageReply({
         llmClient,
         history: history(),
         text,
         context: { ...context, lang, safetyAdvice: advice },
       });
+      geminiText =
+        typeof generated === 'string' ? generated : generated?.reply || '';
+      if (generated && typeof generated === 'object' && generated.situation) {
+        session.situation = mergeSituation(
+          session.situation || emptySituation(),
+          generated.situation
+        );
+        if (isLifeDanger(session.situation)) {
+          if (session.triage?.stage || session.triage?.type) {
+            session.triage.danger = true;
+          }
+          if (session.incidentId) {
+            const inc = await Incident.findById(session.incidentId);
+            if (inc) {
+              inc.situation = session.situation;
+              inc.priority = 'critical';
+              inc.etaMinutes = getMockEtaMinutes('critical');
+              await inc.save();
+              await syncTicketsForIncident(inc);
+            }
+          }
+        }
+      }
     } catch (err) {
       console.error('Triage reply error, using fallback:', err.message);
     }
@@ -361,6 +418,9 @@ export async function processTextTurn({
 
     const clean = (geminiText || '').trim();
     if (!clean) return advice;
+    if (dangerNow) {
+      return clean.startsWith(advice) ? clean : `${advice} ${clean}`;
+    }
     if (clean.includes(advice)) return clean;
     return `${advice} ${clean}`;
   }
@@ -373,28 +433,40 @@ export async function processTextTurn({
 
   async function createIncidentFromDraft(type, facts, danger) {
     const draft = plainDraft(session.draft);
-    const safetyWarned = Boolean(danger || session.safetyWarned);
+    const situation = mergeSituation(
+      session.situation || emptySituation(),
+      {}
+    );
+    session.situation = situation;
+    const effectiveType =
+      type && type !== 'other'
+        ? type
+        : primaryTypeFromSituation(situation, type || 'other');
+    const lifeDanger = Boolean(
+      danger || isLifeDanger(situation) || session.safetyWarned
+    );
     let result;
 
     if (draft.source === 'geocoded') {
-      result = await createOrMergeGeocodedIncident({
-        type,
-        lat: draft.lat,
-        lng: draft.lng,
+      result = await createOrMergeSituationIncident({
+        type: effectiveType,
+        geo: { lat: draft.lat, lng: draft.lng },
         landmarkText: draft.landmarkText,
         callerId,
-        safetyWarned,
+        safetyWarned: lifeDanger,
+        situation,
       });
     } else {
       const landmark = draft.landmarkId
         ? await Landmark.findById(draft.landmarkId)
         : null;
       if (!landmark) return null;
-      result = await createOrMergeIncident({
-        type,
+      result = await createOrMergeSituationIncident({
+        type: effectiveType,
         landmark,
         callerId,
-        safetyWarned,
+        safetyWarned: lifeDanger,
+        situation,
       });
     }
 
@@ -455,6 +527,10 @@ export async function processTextTurn({
     const draft = plainDraft(session.draft);
     const locationKnown = Boolean(locationFromDraft(draft));
 
+    if (isLifeDanger(session.situation || {})) {
+      triage.danger = true;
+    }
+
     if (triage.danger) {
       let incidentCreated = Boolean(session.incidentId);
       if (!session.incidentId && locationKnown) {
@@ -481,7 +557,9 @@ export async function processTextTurn({
         type,
         stage: 'danger_summary',
         summary: summaryText(type, facts),
-        nextSteps: nextStepsText(),
+        nextSteps: `${nextStepsText()} ${await teamsTextForIncident(
+          session.incidentId
+        )}`.trim(),
         danger: true,
         incidentCreated,
       });
@@ -560,8 +638,19 @@ export async function processTextTurn({
     // Not a clear yes/no: let Gemini interpret it as a correction.
     const triage = plainTriage(session.triage);
     const existingType = triage.type || session.draft.type;
-    const handleCreateIncident = async ({ type, landmarkText, facts = [] }) => {
-      const reply = await handlePlaceForType(type, landmarkText, text, facts);
+    const handleCreateIncident = async ({
+      type,
+      landmarkText,
+      facts = [],
+      situation = null,
+    }) => {
+      const reply = await handlePlaceForType(
+        type,
+        landmarkText,
+        text,
+        facts,
+        situation
+      );
       return { skipFollowUp: true, incidentId: null, reply };
     };
 
@@ -671,6 +760,7 @@ export async function processTextTurn({
       landmarkText: exactWords,
       callerId,
       safetyWarned: dangerFlag || session.safetyWarned,
+      situation: session.situation,
     });
     await createTicketsForIncident(incident);
     await persistTriageAnswers(incident, type, triage.facts || {});
@@ -696,19 +786,30 @@ export async function processTextTurn({
 
     if (triage.lastAskedFact && facts[triage.lastAskedFact] === undefined) {
       facts[triage.lastAskedFact] = text;
+      session.situation = applyFactAnswerToSituation(
+        session.situation || emptySituation(),
+        triage.lastAskedFact,
+        text
+      );
     }
     triage.facts = facts;
-    if (hazardNow) {
+    if (hazardNow || isLifeDanger(session.situation || {})) {
       triage.danger = true;
     }
     session.triage = triage;
 
     if (session.incidentId) {
-      await persistTriageAnswers(
-        await Incident.findById(session.incidentId),
-        triage.type,
-        facts
-      );
+      const inc = await Incident.findById(session.incidentId);
+      if (inc) {
+        inc.situation = session.situation;
+        if (triage.danger) {
+          inc.priority = 'critical';
+          inc.etaMinutes = getMockEtaMinutes('critical');
+        }
+        await inc.save();
+        await syncTicketsForIncident(inc);
+        await persistTriageAnswers(inc, triage.type, facts);
+      }
     }
 
     const reply = await advanceTriage();
@@ -751,7 +852,8 @@ export async function processTextTurn({
             type: triage.type,
             etaMinutes: created.incident.etaMinutes,
           });
-      return replyWith(`${reply} ${nextStepsText()}`, {
+      const teams = await teamsTextForIncident(created.incident._id);
+      return replyWith(`${reply} ${nextStepsText()} ${teams}`.trim(), {
         incidentId: created.incident._id,
       });
     }
@@ -764,8 +866,19 @@ export async function processTextTurn({
 
     // Not a clear yes/no: let Gemini interpret it as a correction.
     const existingType = triage.type;
-    const handleCreateIncident = async ({ type, landmarkText, facts = [] }) => {
-      const reply = await handlePlaceForType(type, landmarkText, text, facts);
+    const handleCreateIncident = async ({
+      type,
+      landmarkText,
+      facts = [],
+      situation = null,
+    }) => {
+      const reply = await handlePlaceForType(
+        type,
+        landmarkText,
+        text,
+        facts,
+        situation
+      );
       return { skipFollowUp: true, incidentId: null, reply };
     };
 
@@ -810,7 +923,13 @@ export async function processTextTurn({
   }
 
   // Shared place resolution for a known type (seeded -> geocode -> nearby)
-  async function handlePlaceForType(type, landmarkText, originalText, facts = []) {
+  async function handlePlaceForType(
+    type,
+    landmarkText,
+    originalText,
+    facts = [],
+    situation = null
+  ) {
     const factObj = {};
     for (const item of facts) {
       if (isValidFact(type, item.fact)) {
@@ -818,6 +937,21 @@ export async function processTextTurn({
       }
     }
     const priorDanger = Boolean(plainTriage(session.triage).danger);
+    const incomingSituation = situation
+      ? mergeSituation(emptySituation(), situation)
+      : deriveSituationFromLegacy(type, factObj);
+    session.situation = mergeSituation(
+      session.situation || emptySituation(),
+      incomingSituation
+    );
+    const effectiveType =
+      type && type !== 'other'
+        ? type
+        : primaryTypeFromSituation(session.situation, type || 'other');
+    const lifeDanger = isLifeDanger(session.situation);
+    const dangerFlag = Boolean(
+      priorDanger || lifeDanger || isDangerType(effectiveType) || hazardNow
+    );
 
     let match = await resolveLandmark(landmarkText);
     if (match.status === 'none' && originalText && originalText !== landmarkText) {
@@ -826,7 +960,7 @@ export async function processTextTurn({
 
     if (match.status === 'matched') {
       return startTriage({
-        type,
+        type: effectiveType,
         location: {
           source: 'seeded',
           landmarkId: match.landmark._id,
@@ -834,7 +968,7 @@ export async function processTextTurn({
         },
         originalText,
         facts: factObj,
-        danger: priorDanger || isDangerType(type) || hazardNow,
+        danger: dangerFlag,
       });
     }
 
@@ -853,13 +987,13 @@ export async function processTextTurn({
       const placeName = geo.name || geo.displayName || landmarkText;
       session.triage = {
         ...emptyTriage(),
-        type,
+        type: effectiveType,
         facts: factObj,
-        danger: priorDanger || isDangerType(type) || hazardNow,
+        danger: dangerFlag,
       };
       session.draft = {
         ...EMPTY_DRAFT,
-        type,
+        type: effectiveType,
         landmarkText: placeName,
         lat: geo.lat,
         lng: geo.lng,
@@ -872,13 +1006,13 @@ export async function processTextTurn({
 
     session.triage = {
       ...emptyTriage(),
-      type,
+      type: effectiveType,
       facts: factObj,
-      danger: priorDanger || isDangerType(type) || hazardNow,
+      danger: dangerFlag,
     };
     session.draft = {
       ...EMPTY_DRAFT,
-      type,
+      type: effectiveType,
       landmarkId: null,
       landmarkText,
       source: null,
@@ -890,8 +1024,19 @@ export async function processTextTurn({
   }
 
   // 6. Normal agent turn: extract type, location and any stated facts
-  const handleCreateIncident = async ({ type, landmarkText, facts = [] }) => {
-    const reply = await handlePlaceForType(type, landmarkText, text, facts);
+  const handleCreateIncident = async ({
+    type,
+    landmarkText,
+    facts = [],
+    situation = null,
+  }) => {
+    const reply = await handlePlaceForType(
+      type,
+      landmarkText,
+      text,
+      facts,
+      situation
+    );
     return { skipFollowUp: true, incidentId: null, reply };
   };
 
@@ -928,7 +1073,7 @@ export async function processTextTurn({
     (session.incidentId ? session.incidentId.toString() : null);
   return replyWith(result.reply, {
     incidentId: responseIncidentId,
-    safety: Boolean(result.safety),
+    safety: Boolean(result.safety) || firstHazardTurn,
   });
 }
 

@@ -244,11 +244,14 @@ describe('Stage 11.5 triage conversation (multi-turn, all five types)', () => {
       'open_manhole',
       'near_electricity',
     ]);
-    expect(await Ticket.countDocuments({ incidentId: incident._id })).toBe(1);
+    const drainTickets = await Ticket.find({ incidentId: incident._id });
+    expect(drainTickets.some((t) => t.department === 'drainage')).toBe(true);
+    expect(drainTickets.some((t) => t.key === 'drain')).toBe(true);
   });
 
   it('live_wire_water (danger): creates the ticket as soon as the location is known and keeps asking', async () => {
     const llmClient = createLlm(
+      toolCall('live_wire_water', 'Duvvada'),
       textReply('Akkada janam unnara?'),
       textReply('Water wire ni thaakutunda?'),
       textReply('Daggarlo janam unnara?'),
@@ -270,7 +273,13 @@ describe('Stage 11.5 triage conversation (multi-turn, all five types)', () => {
     const incident = await Incident.findById(incidentId);
     expect(incident.type).toBe('live_wire_water');
     expect(incident.priority).toBe('critical');
-    expect(await Ticket.countDocuments({ incidentId: incident._id })).toBe(3);
+    const liveTickets = await Ticket.find({ incidentId: incident._id });
+    expect(liveTickets.map((t) => t.key)).toEqual([
+      'cordon',
+      'isolate',
+      'repair_lines',
+      'restore_power',
+    ]);
 
     let session = await Session.findOne({ callerId: 'triage-livewire' });
     expect(session.triage.danger).toBe(true);

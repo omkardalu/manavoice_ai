@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import { config } from './config.js';
 import { getDbStatus as defaultGetDbStatus } from './db.js';
+import { createDepartmentsRouter } from './routes/departments.js';
 import { createIncidentsRouter } from './routes/incidents.js';
 import { createLandmarksRouter } from './routes/landmarks.js';
 import { createTurnRouter } from './routes/turn.js';
@@ -58,6 +59,7 @@ export function createApp({
     createIncidentsRouter({ onIncidentUpdated })
   );
   app.use('/api/landmarks', adminOnly, createLandmarksRouter());
+  app.use('/api/departments', adminOnly, createDepartmentsRouter());
   app.use('/api/tickets', adminOnly, createTicketsRouter({ onIncidentUpdated }));
   app.use(
     '/api/voice',
