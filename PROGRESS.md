@@ -65,10 +65,10 @@
 - [x] 7.2 Read `docs.sarvam.ai` for STT and TTS formats and limits (STT: `saaras:v4`, 30s limit; TTS: `bulbul:v3`, 2500 chars, WAV base64; live round-trip verified)
 - [x] 7.3 `speech.js` and `POST /api/voice/turn` reusing text turn logic
 - [x] 7.4 Push-to-talk button, playback, transcript, text fallback, readable errors
-- [ ] 7.5 STOP to test 10 spoken phrases including noisy ones
+- [x] 7.5 STOP to test 10 spoken phrases including noisy ones
 
 - [x] AI check: tests pass (command and result: `npm --prefix server test` -> 12 files, 52 tests passed; `npm --prefix client run build` -> succeeded; live Sarvam TTS->STT Telugu round-trip -> 200 OK)
-- [ ] My check: tested 10 spoken phrases and reported results
+- [x] My check: tested 10 spoken phrases and reported results
 
 ## Stage 8: Verification
 - [ ] 8.1 "Mark Fixed" button when `awaiting_verification` with in-browser callback per reporter
