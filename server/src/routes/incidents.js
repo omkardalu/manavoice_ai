@@ -2,8 +2,9 @@ import { Router } from 'express';
 import { Incident } from '../models/Incident.js';
 import { Ticket } from '../models/Ticket.js';
 import { PRIORITY_RANK } from '../services/dedup.js';
+import { verifyIncident } from '../services/verification.js';
 
-export function createIncidentsRouter() {
+export function createIncidentsRouter({ onIncidentUpdated } = {}) {
   const router = Router();
 
   router.get('/', async (_req, res) => {
@@ -36,6 +37,33 @@ export function createIncidentsRouter() {
     } catch (err) {
       console.error('List incidents error:', err.message);
       return res.status(500).json({ error: 'Could not load incidents.' });
+    }
+  });
+
+  router.post('/:id/verify', async (req, res) => {
+    try {
+      const result = await verifyIncident({
+        incidentId: req.params.id,
+        callerId: req.body?.callerId,
+        answer: req.body?.answer,
+      });
+
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+
+      if (typeof onIncidentUpdated === 'function' && result.incident?._id) {
+        onIncidentUpdated({ incidentId: result.incident._id.toString() });
+      }
+
+      return res.json({
+        verdict: result.verdict,
+        incident: result.incident,
+        tickets: result.tickets,
+      });
+    } catch (err) {
+      console.error('Verify incident error:', err.message);
+      return res.status(500).json({ error: 'Could not verify incident.' });
     }
   });
 

@@ -59,3 +59,17 @@ export async function sendVoiceTurn({ callerId, audioBlob, filename = 'voice.web
   }
   return data;
 }
+
+export async function verifyIncident({ incidentId, callerId, answer }) {
+  const res = await fetch(`${API_URL}/api/incidents/${incidentId}/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ callerId, answer }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Verification failed with status ${res.status}`);
+  }
+  return data;
+}

@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
-import { API_URL, getIncidents, markTicketDone } from '../api.js';
+import {
+  API_URL,
+  getIncidents,
+  markTicketDone,
+  verifyIncident,
+} from '../api.js';
 
 const PRIORITY_STYLES = {
   critical: 'bg-red-100 text-red-800 border-red-200',
@@ -21,6 +26,12 @@ const TICKET_STATUS_STYLES = {
   done: 'bg-blue-100 text-blue-800',
 };
 
+const VERDICT_STYLES = {
+  yes: 'bg-emerald-100 text-emerald-800',
+  no: 'bg-red-100 text-red-800',
+  unclear: 'bg-amber-100 text-amber-800',
+};
+
 const TYPE_LABELS = {
   live_wire_water: 'Live wire in water',
   fallen_pole: 'Fallen pole',
@@ -34,6 +45,9 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [connected, setConnected] = useState(false);
   const [busyTicketId, setBusyTicketId] = useState(null);
+  const [openCallbackId, setOpenCallbackId] = useState(null);
+  const [answers, setAnswers] = useState({});
+  const [busyVerifyKey, setBusyVerifyKey] = useState(null);
   const [error, setError] = useState('');
 
   const loadIncidents = useCallback(async () => {
@@ -83,6 +97,26 @@ export default function Dashboard() {
       setError(err.message || 'Could not complete ticket.');
     } finally {
       setBusyTicketId(null);
+    }
+  }
+
+  async function handleVerify(incidentId, callerId, overrideAnswer) {
+    const key = `${incidentId}:${callerId}`;
+    const answer =
+      typeof overrideAnswer === 'string'
+        ? overrideAnswer
+        : answers[key] ?? '';
+
+    setBusyVerifyKey(key);
+    setError('');
+    try {
+      await verifyIncident({ incidentId, callerId, answer });
+      setAnswers((prev) => ({ ...prev, [key]: '' }));
+      await loadIncidents();
+    } catch (err) {
+      setError(err.message || 'Could not submit verification.');
+    } finally {
+      setBusyVerifyKey(null);
     }
   }
 
@@ -136,112 +170,240 @@ export default function Dashboard() {
       )}
 
       <div className="space-y-3">
-        {incidents.map((incident) => (
-          <article
-            key={incident._id}
-            className={`rounded-2xl border bg-white p-4 shadow-sm ${
-              incident.priority === 'critical'
-                ? 'border-red-300'
-                : 'border-slate-200'
-            }`}
-          >
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-base font-semibold text-slate-900">
-                    {incident.landmarkText || 'Unknown landmark'}
-                  </h3>
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-                    {TYPE_LABELS[incident.type] || incident.type}
-                  </span>
+        {incidents.map((incident) => {
+          const awaiting = incident.status === 'awaiting_verification';
+          const callbackOpen = openCallbackId === incident._id && awaiting;
+          const verificationsByCaller = new Map(
+            (incident.verifications || []).map((v) => [v.callerId, v])
+          );
+
+          return (
+            <article
+              key={incident._id}
+              className={`rounded-2xl border bg-white p-4 shadow-sm ${
+                incident.priority === 'critical'
+                  ? 'border-red-300'
+                  : 'border-slate-200'
+              }`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-base font-semibold text-slate-900">
+                      {incident.landmarkText || 'Unknown landmark'}
+                    </h3>
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+                      {TYPE_LABELS[incident.type] || incident.type}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Households:{' '}
+                    <strong className="text-slate-800">{incident.households}</strong>
+                    {incident.etaMinutes != null && (
+                      <>
+                        {' · '}Mock ETA:{' '}
+                        <strong className="text-slate-800">
+                          {incident.etaMinutes} min
+                        </strong>
+                      </>
+                    )}
+                    {incident.feederId && (
+                      <>
+                        {' · '}
+                        <span>{incident.feederId}</span>
+                      </>
+                    )}
+                  </p>
                 </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  Households:{' '}
-                  <strong className="text-slate-800">{incident.households}</strong>
-                  {incident.etaMinutes != null && (
-                    <>
-                      {' · '}Mock ETA:{' '}
-                      <strong className="text-slate-800">
-                        {incident.etaMinutes} min
-                      </strong>
-                    </>
-                  )}
-                  {incident.feederId && (
-                    <>
-                      {' · '}
-                      <span>{incident.feederId}</span>
-                    </>
-                  )}
-                </p>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold uppercase ${
+                      PRIORITY_STYLES[incident.priority] || PRIORITY_STYLES.normal
+                    }`}
+                  >
+                    {incident.priority}
+                  </span>
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                      STATUS_STYLES[incident.status] || STATUS_STYLES.open
+                    }`}
+                  >
+                    {incident.status.replace('_', ' ')}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!awaiting}
+                    onClick={() =>
+                      setOpenCallbackId(callbackOpen ? null : incident._id)
+                    }
+                    className="rounded-lg bg-purple-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-purple-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
+                  >
+                    Mark Fixed
+                  </button>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span
-                  className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold uppercase ${
-                    PRIORITY_STYLES[incident.priority] || PRIORITY_STYLES.normal
-                  }`}
-                >
-                  {incident.priority}
-                </span>
-                <span
-                  className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-                    STATUS_STYLES[incident.status] || STATUS_STYLES.open
-                  }`}
-                >
-                  {incident.status.replace('_', ' ')}
-                </span>
-              </div>
-            </div>
+              {callbackOpen && (
+                <div className="mt-4 space-y-2 rounded-xl border border-purple-200 bg-purple-50 p-3">
+                  <p className="text-xs font-semibold text-purple-900">
+                    Caller Verification Callbacks (in-browser simulation)
+                  </p>
+                  <p className="text-[11px] text-purple-700">
+                    Any &ldquo;no&rdquo; reopens the incident, raises priority one level, and resets tickets. Silence never verifies.
+                  </p>
 
-            {incident.tickets && incident.tickets.length > 0 && (
-              <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
-                <p className="text-xs font-medium text-slate-500">
-                  Dispatch ticket sequence
-                </p>
-                {incident.tickets.map((ticket) => {
-                  const isReady = ticket.status === 'ready';
-                  const isBusy = busyTicketId === ticket._id;
+                  {(incident.reporters || []).map((reporterId) => {
+                    const key = `${incident._id}:${reporterId}`;
+                    const recorded = verificationsByCaller.get(reporterId);
+                    const isBusy = busyVerifyKey === key;
 
-                  return (
-                    <div
-                      key={ticket._id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
-                    >
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-900 text-[11px] font-semibold text-white">
-                          {ticket.step}
-                        </span>
-                        <span className="rounded bg-white px-1.5 py-0.5 font-medium uppercase text-slate-700 border border-slate-200">
-                          {ticket.department}
-                        </span>
-                        <span className="font-medium text-slate-800">
-                          {ticket.action}
-                        </span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                            TICKET_STATUS_STYLES[ticket.status] ||
-                            TICKET_STATUS_STYLES.locked
-                          }`}
-                        >
-                          {ticket.status}
-                        </span>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={!isReady || isBusy}
-                        onClick={() => handleDone(ticket._id)}
-                        className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+                    return (
+                      <div
+                        key={reporterId}
+                        className="flex flex-col gap-2 rounded-lg border border-purple-200 bg-white p-2.5"
                       >
-                        {isBusy ? 'Saving...' : ticket.status === 'done' ? 'Done' : 'Mark done'}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </article>
-        ))}
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-medium text-slate-800">
+                            Callback to {reporterId}
+                          </span>
+                          {recorded && (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                VERDICT_STYLES[recorded.verdict] ||
+                                VERDICT_STYLES.unclear
+                              }`}
+                            >
+                              {recorded.verdict}
+                              {recorded.answer ? `: "${recorded.answer}"` : ' (no answer)'}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={answers[key] ?? ''}
+                            onChange={(e) =>
+                              setAnswers((prev) => ({
+                                ...prev,
+                                [key]: e.target.value,
+                              }))
+                            }
+                            placeholder='Type reply (e.g. "Avunu, vachindi" or "Ledu, inka raledu")'
+                            disabled={isBusy}
+                            className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 focus:border-purple-500 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleVerify(incident._id, reporterId)}
+                            className="rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40"
+                          >
+                            {isBusy ? 'Sending...' : 'Submit'}
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              handleVerify(
+                                incident._id,
+                                reporterId,
+                                'Avunu, current vachindi'
+                              )
+                            }
+                            className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100"
+                          >
+                            Quick: Yes
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              handleVerify(
+                                incident._id,
+                                reporterId,
+                                'Ledu, inka raledu'
+                              )
+                            }
+                            className="rounded border border-red-300 bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-700 hover:bg-red-100"
+                          >
+                            Quick: No
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              handleVerify(incident._id, reporterId, '')
+                            }
+                            className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 hover:bg-amber-100"
+                          >
+                            Quick: Silence
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {incident.tickets && incident.tickets.length > 0 && (
+                <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
+                  <p className="text-xs font-medium text-slate-500">
+                    Dispatch ticket sequence
+                  </p>
+                  {incident.tickets.map((ticket) => {
+                    const isReady = ticket.status === 'ready';
+                    const isBusy = busyTicketId === ticket._id;
+
+                    return (
+                      <div
+                        key={ticket._id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
+                      >
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-900 text-[11px] font-semibold text-white">
+                            {ticket.step}
+                          </span>
+                          <span className="rounded bg-white px-1.5 py-0.5 font-medium uppercase text-slate-700 border border-slate-200">
+                            {ticket.department}
+                          </span>
+                          <span className="font-medium text-slate-800">
+                            {ticket.action}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                              TICKET_STATUS_STYLES[ticket.status] ||
+                              TICKET_STATUS_STYLES.locked
+                            }`}
+                          >
+                            {ticket.status}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={!isReady || isBusy}
+                          onClick={() => handleDone(ticket._id)}
+                          className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+                        >
+                          {isBusy
+                            ? 'Saving...'
+                            : ticket.status === 'done'
+                              ? 'Done'
+                              : 'Mark done'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </article>
+          );
+        })}
       </div>
     </section>
   );

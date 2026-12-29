@@ -1,0 +1,145 @@
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import request from 'supertest';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createApp } from '../src/app.js';
+import { Incident } from '../src/models/Incident.js';
+import { Ticket } from '../src/models/Ticket.js';
+import { createTicketsForIncident } from '../src/services/dispatch.js';
+import {
+  classifyVerificationAnswer,
+  raisePriorityOneLevel,
+} from '../src/services/verification.js';
+
+let mongoServer;
+
+beforeAll(async () => {
+  mongoServer = await MongoMemoryServer.create();
+  await mongoose.connect(mongoServer.getUri());
+});
+
+afterEach(async () => {
+  await Promise.all([Incident.deleteMany({}), Ticket.deleteMany({})]);
+});
+
+afterAll(async () => {
+  await mongoose.disconnect();
+  if (mongoServer) {
+    await mongoServer.stop();
+  }
+});
+
+describe('verification service and POST /api/incidents/:id/verify', () => {
+  it('classifies yes, no, and unclear/silence answers accurately', () => {
+    expect(classifyVerificationAnswer('Ledu, inka raledu')).toBe('no');
+    expect(classifyVerificationAnswer('No, still no power')).toBe('no');
+    expect(classifyVerificationAnswer('లేదు ఇంకా రాలేదు')).toBe('no');
+    expect(classifyVerificationAnswer('avunu kaadu')).toBe('no');
+
+    expect(classifyVerificationAnswer('Yes, it is fixed')).toBe('yes');
+    expect(classifyVerificationAnswer('avunu current vachindi')).toBe('yes');
+    expect(classifyVerificationAnswer('అవును వచ్చింది')).toBe('yes');
+
+    expect(classifyVerificationAnswer('')).toBe('unclear');
+    expect(classifyVerificationAnswer('   ')).toBe('unclear');
+    expect(classifyVerificationAnswer(null)).toBe('unclear');
+    expect(classifyVerificationAnswer('maybe later')).toBe('unclear');
+    expect(classifyVerificationAnswer('telidu')).toBe('unclear');
+  });
+
+  it('raises priority by one level and caps at critical', () => {
+    expect(raisePriorityOneLevel('normal')).toBe('high');
+    expect(raisePriorityOneLevel('high')).toBe('critical');
+    expect(raisePriorityOneLevel('critical')).toBe('critical');
+  });
+
+  it('"Ledu, inka raledu" reopens incident, raises priority, and resets tickets', async () => {
+    const onIncidentUpdated = vi.fn();
+    const app = createApp({ onIncidentUpdated });
+
+    const incident = await Incident.create({
+      type: 'live_wire_water',
+      landmarkText: 'Duvvada Railway Gate',
+      reporters: ['c1', 'c2'],
+      households: 2,
+      priority: 'normal',
+      status: 'awaiting_verification',
+      etaMinutes: 90,
+    });
+    const tickets = await createTicketsForIncident(incident);
+    await Ticket.updateMany({ incidentId: incident._id }, { $set: { status: 'done' } });
+
+    const res = await request(app)
+      .post(`/api/incidents/${incident._id}/verify`)
+      .send({ callerId: 'c1', answer: 'Ledu, inka raledu' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.verdict).toBe('no');
+    expect(res.body.incident.status).toBe('reopened');
+    expect(res.body.incident.priority).toBe('high');
+    expect(res.body.incident.etaMinutes).toBe(45);
+
+    const updatedTickets = await Ticket.find({ incidentId: incident._id }).sort({ step: 1 });
+    expect(updatedTickets[0].status).toBe('ready');
+    expect(updatedTickets[1].status).toBe('locked');
+    expect(updatedTickets[2].status).toBe('locked');
+    expect(tickets).toHaveLength(3);
+    expect(onIncidentUpdated).toHaveBeenCalledTimes(1);
+  });
+
+  it('silence or unclear answer never verifies and keeps awaiting_verification', async () => {
+    const app = createApp();
+
+    const incident = await Incident.create({
+      type: 'power_outage',
+      landmarkText: 'Gajuwaka Junction',
+      reporters: ['c1'],
+      priority: 'normal',
+      status: 'awaiting_verification',
+    });
+
+    const silence = await request(app)
+      .post(`/api/incidents/${incident._id}/verify`)
+      .send({ callerId: 'c1', answer: '' });
+    expect(silence.status).toBe(200);
+    expect(silence.body.verdict).toBe('unclear');
+    expect(silence.body.incident.status).toBe('awaiting_verification');
+
+    const unclear = await request(app)
+      .post(`/api/incidents/${incident._id}/verify`)
+      .send({ callerId: 'c1', answer: 'check chestunna' });
+    expect(unclear.status).toBe(200);
+    expect(unclear.body.verdict).toBe('unclear');
+    expect(unclear.body.incident.status).toBe('awaiting_verification');
+  });
+
+  it('verifies when at least one yes and no no, and reopens if another caller says no', async () => {
+    const app = createApp();
+
+    const incident = await Incident.create({
+      type: 'power_outage',
+      landmarkText: 'MVP Colony Sector 4',
+      reporters: ['c1', 'c2'],
+      priority: 'high',
+      status: 'awaiting_verification',
+    });
+    await createTicketsForIncident(incident);
+    await Ticket.updateMany({ incidentId: incident._id }, { $set: { status: 'done' } });
+
+    const yesRes = await request(app)
+      .post(`/api/incidents/${incident._id}/verify`)
+      .send({ callerId: 'c1', answer: 'Avunu, current vachindi' });
+    expect(yesRes.status).toBe(200);
+    expect(yesRes.body.verdict).toBe('yes');
+    expect(yesRes.body.incident.status).toBe('verified');
+
+    const noRes = await request(app)
+      .post(`/api/incidents/${incident._id}/verify`)
+      .send({ callerId: 'c2', answer: 'No, power still off' });
+    expect(noRes.status).toBe(200);
+    expect(noRes.body.verdict).toBe('no');
+    expect(noRes.body.incident.status).toBe('reopened');
+    expect(noRes.body.incident.priority).toBe('critical');
+    expect(noRes.body.incident.etaMinutes).toBe(20);
+  });
+});
